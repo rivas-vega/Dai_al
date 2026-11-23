@@ -1,0 +1,126 @@
+\documentclass[sigconf,nonacm]{acmart}
+\citestyle{acmauthoryear}
+\settopmatter{printacmref=false,printccs=false,printfolios=true}
+
+\title{Geodesic Tractography and the Geometry of the Brain Connectome}
+\author{Pedro Rivas-Vega\textsuperscript{1}, Paula España-Fontán\textsuperscript{1}}
+\affiliation[obeypunctuation=true]{%
+  \institution{\textsuperscript{1} École Normale Supérieure Paris-Saclay}
+  \city{}
+  \country{}
+}
+
+\begin{document}
+
+\begin{abstract}
+% Draft last. Bring in the Goal, Method, and Result from your synthesis.
+%[State the inverse problem, the paper's key finding, and the question your report investigates.]
+
+
+Modeling the human connectome in such a way that faithfully represents brain pathways from difusion-weighted magnetic resonance imaging (DWI) is a problem that has been addresed from different perspectives in the field of brain tractography. Dai et al propose leveraging the power of deep learning by first formulating it as an inverse geometric problem and then using a CEDNN to approximate its solution. Using this pipeline, Dai et al search a Riemanian metric whose geodesics are compatible with the DWI vector fields of a given brain. Modeling brain fibers with geodesics emerging from a compatible Riemanian metric solves the crosing fibers limitation on previous approaches thus theoreticaly delivering a better model of the brain connectome. As Dai et al state, such a model is required in order to statistically study the variability and differences within brain connectomes. However we expose that Dai's approach suffers of identifycability issues, i.e: the same brain can output several metrics thus invalidating the comparison among individuals. We propose addresing this problem by first accounting the uncertainty and modeling the connectome as a distribution on the ebin space, and secondly by looking for brain-invariant representations.
+
+\end{abstract}
+
+\maketitle
+
+% Suggested final allocation for a 4--8 page report: about 1 page for
+% introduction and context, 1--2 for geometry and method, 1 for evidence,
+% and 1--2 for your analysis and conclusion. Leave room for figures/references.
+% Page references in comments refer to the annotated paper.
+
+\section{Introduction and Context}
+% Highlights on pp. 1--3: connectome, deterministic tracking, high-curvature
+% failures, multiple directions, and population statistics.
+% Synthesis handoff: use your Goal notes to choose the main question.
+%[Explain what diffusion-weighted MRI measures, what tractography infers, and why a common geometry could help compare subjects.]
+
+The term connectome is generally refered as a model of neural connections of a brain. In the recent literature it is broadly defined as a synapsys level graph of brain structures, however, the field is still new and state of the art connectomes are only available for basic organisms such as the fruit fly accounting to approximately 140k neurons, very far from the roughly 86 Billion neurons of human brain. Moreover, the methods to obtain this synapsys level connectomes are deeply invasive making it unsuitable to in vivo analysis. In this context, the field of tractography offers a lighther approach, relaxing the definition of connectome to that of the set of fibers or pathways along the white matter connecting different areas of the brain. This fiberwise model can be approximated using DWI data of a brain derived from non invasive MRI scans, ideally allowing researchers to study the evolution of an individual's brain or comparing within populations.
+
+\subsection{From Local Directions to Global Paths}
+% Contrast streamline integration with geodesic shooting. Trace the baseline
+% choices through paper refs. [17], [11], and [12] and explain the curvature
+% issue. Distinguish upstream orientation estimation from metric estimation.
+%[Explain the inverse diffusion tensor baseline and why matching a local direction does not guarantee that a geodesic follows its integral curve.]
+
+DWI data offers a starting point to study the geometry, as it yields a set of vector fields derived from the local diffusion of the water whithin axonal bundles. Early approaches as deterministic tractography computed the integral curve over the vector field associated to the most likely direction on each voxel, however to infer new unseen fibers, riemannian approaches were proposed, the goal shifted to compute a riemaniann metric whose length-minimising curves ---or geodesics---  fit to observed fiber tracks, once the metric is computed new geodesics could be infered. First methods were based on the inverse of the diffusion matrix to stablish the riemannian metric, this constuction penalised directions diverging from the observed DWI tracts, hoewver these methods exhibit accuracy limitation in the alignment of the geodesics to the integral curves and the problem of crossing fibers: ie., that the metrics estimated from these techniques were unable to consider multiple unaligned vector fields simultaneously. To address these issues, Dai et al proposes formulating the problem as a system of PDE and then using a suitable Self Supervised architechture to output the metric g. 
+
+
+
+
+
+
+\section{The Inverse Metric Problem}
+% Highlights on pp. 3--4 and Eqs. (1)--(2).
+\subsection{Integral Curves and Geodesics}
+% Introduce the bounded 2D/3D domain, tangent vectors, a smooth SPD metric,
+% and its Levi-Civita connection. Use the same notation throughout.
+[Distinguish an integral curve from a geodesic path. Explain the role of constant speed.]
+
+\subsection{Loss and Solution Selection}
+% State the objective from Eq. (1) with each term defined. Use Eq. (2) to
+% locate the spatial derivatives of the vector fields and metric. Explain
+% why several input fields constrain the same metric in crossing regions.
+% Distinguish the explicit regularizer in the formulation from the authors'
+% observation about implicit regularization in their implementation.
+[Identify the inputs and unknown. Explain what the residual measures.]
+
+\section{Neural Metric Estimation and Geodesic Shooting}
+% Paper Sec. 3, Fig. 1, and highlighted finite differences and shooting on p. 6.
+% Synthesis handoff: use your Method notes to decide which implementation
+% choices deserve detail.
+\subsection{From Vector Fields to a Positive-Definite Metric}
+% Explain the input/output shapes, the role of the convolutional encoder and
+% decoder, the eigencomposition, and how positive eigenvalues enforce SPD.
+% Identify how the discretized residual supplies supervision.
+[Trace the computational pipeline from sampled directions to the metric field.]
+
+\subsection{From the Metric to Tracts}
+% Explain Christoffel symbol evaluation, initial position and direction,
+% and the integration step. Consider an original pipeline diagram.
+[Describe how geodesic shooting produces curves from the estimated field.]
+
+\section{What the Experiments Show}
+% Synthesis handoff: use your Result notes to choose evidence for each claim.
+\subsection{Alignment in Projected Brain Slices}
+% Paper Sec. 4.1, Fig. 2, p. 7 highlights. Check the sample units:
+% 400 interpolated seeds per slice across 38 subjects. Define the directed
+% mean-min distance and the input-derived integral-curve reference.
+[Explain what the three single-tensor baselines test and what the comparison establishes about agreement with the estimated direction field.]
+
+\subsection{Crossing Fibers in the Synthetic Braid}
+% Paper Sec. 4.2, Figs. 3--4, pp. 8--9 highlights. Compare residual
+% convergence and trajectory agreement. Note the shared objective and
+% the distinct spatial parametrizations and derivative calculations.
+[Explain what the braid isolates and how the authors compare the CEDNN with the PINN variants.]
+
+\subsection{Whole-Brain Tractography}
+% Paper Sec. 4.3, Fig. 5, pp. 9--10 highlights. Describe GQI in the input
+% pipeline and explain the orientation colors if discussing the rendering.
+[Describe the reported 3D crossing examples and identify the evidence available for their anatomical interpretation.]
+
+\section{Critical Analysis and an Original Check}
+% Select one question from your own annotations or synthesis. Possible
+% starting points: how seed interpolation differs from testing on unseen
+% subjects, how a directed curve distance treats extra segments, or what
+% the geodesic constraints can identify about the metric.
+% State your prediction first. Choose one derivation, counterexample, or
+% controlled 2D comparison. Describe what you hold fixed and what varies.
+% Plan an original figure with self-contained legend and caption.
+[State your question, describe your check, and explain what the outcome would establish.]
+
+\section{Conclusion}
+% Paper Sec. 5, pp. 10--11 highlights. Discuss the authors' reported weak
+% generalization and distinguish demonstrated results from proposed
+% atlas construction, principal geodesic analysis, or longitudinal regression.
+[Summarize the paper's contribution, your own finding, and its practical implication.]
+
+\begin{thebibliography}{1}
+\bibitem[Dai et~al.(2023)]{dai2023}
+Haocheng Dai, Martin Bauer, P. Thomas Fletcher, and Sarang Joshi. 2023.
+\newblock Modeling the Shape of the Brain Connectome via Deep Neural Networks.
+\newblock arXiv:2203.06122v2.
+\end{thebibliography}
+% Cite the main paper with \citet{dai2023} or \citep{dai2023}. Add the
+% specific baseline and application references you actually discuss.
+
+\end{document}
