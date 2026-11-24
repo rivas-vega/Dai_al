@@ -60,7 +60,7 @@ DWI data offers a starting point to study the geometry, as it yields a set of ve
 % and its Levi-Civita connection. Use the same notation throughout.
 %[Distinguish an integral curve from a geodesic path. Explain the role of constant speed.]
 
-A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ to the tangent space $T_xM$ varying smoothly with point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a compact three-dimensional region in $\mathbb{R}^3$ with the Euclidean topology, so each tangent space is three-dimensional.
+A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ (in finite dimension, a symmetric positive definite matrix) to the tangent space $T_xM$ varying smoothly with point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a compact three-dimensional region in $\mathbb{R}^3$ with the Euclidean topology, so each tangent space is three-dimensional.
 
 To compare two different points $x$ and $y$, consider a curve $\gamma(t)$ joining them. At each point along the curve, its velocity $\dot\gamma(t)$ is a tangent vector, so the metric at that location gives the curve’s infinitesimal length:
 
@@ -97,7 +97,7 @@ $$
 
 \subsection{The Levi-Civita condition}
 For every Riemannian metric $g$, there exists an operator $\nabla^g$, called the Levi-Civita
-covariant derivative. A regular curve $\gamma(t)$ is a geodesic up to reparametrization if and only if $\nabla^g_v v = \sigma v$, where $v = \dot{\gamma}(t)$ and $\sigma = \langle v, \nabla^g_v v \rangle_g / \|v\|_g^2$.
+covariant derivative. A regular curve $\gamma(t)$ is a geodesic up to reparametrization if and only if $\nabla^g_v v = \sigma v$, where $v = \dot{\gamma}(t)$ and $\sigma = \frac{v^\top g\,(\nabla^g_v v)}{v^\top g\,v}$.
 
 
 In Euclidean space, a particle traces a straight line if its acceleration vector is parallel to its velocity. If the acceleration is strictly zero ($\ddot{\gamma} = 0$), the particle moves along a straight line at constant speed. If the acceleration is parallel to the velocity, ie: $\ddot{\gamma} = \sigma \dot{\gamma}$ for some scalar function $\sigma(t)$, the particle still traces a straight line, but speeding up or slowing down along the way. The equation $\nabla_v^g v = \sigma v$ is the generalization of this concept to a curved Riemannian manifold: the Levi-Civita covariant derivative $\nabla_v^g v$ computes the intrinsic acceleration of the curve, ie: the acceleration corrected for the curvature and changes of the manifold via the Christoffel symbols. Thus the condition  $\nabla_v^g v = \sigma v$ can be used to characterize geodesics.
@@ -119,8 +119,9 @@ $$
 E(g) = \sum_{i=1}^m \left\| \nabla_{v_i}^g v_i - \sigma_i v_i \right\|^2 + \alpha \operatorname{Reg}(g)
 $$
 
-More precisely, this will be the loss function of the CEDNN.
+More precisely, this will be used as a self supervised loss.
 
+The purpose of $\mathrm{Reg}(g)$ is to penalize undesirable properties and favor smoother or well behaved metrics. In practice, the authors allege that parameterizing the metric with a convolutional encoder-decoder neural network (CEDNN) already provides strong implicit regularization making hand crafted regularization terms redundant.
 
 
 \section{Neural Metric Estimation and Geodesic Shooting}
@@ -131,7 +132,34 @@ More precisely, this will be the loss function of the CEDNN.
 % Explain the input/output shapes, the role of the convolutional encoder and
 % decoder, the eigencomposition, and how positive eigenvalues enforce SPD.
 % Identify how the discretized residual supplies supervision.
-[Trace the computational pipeline from sampled directions to the metric field.]
+
+Dai's implementation make use of a CEDNN to approximate the solution. This convolutional approach aims to leverage the local spatial depence of the input. They also use dense blocks to improve the information flow in the network (as intended in residual neural networks), without introducing any optimization difficulty. A dense block is a group of neural network layers where each layer receives the outputs of all earlier layers in that block.
+
+
+In this case, the network takes an m $\times$ n-channel input, where n is the dimension of the vector field (3 for the brain data) and m is the number of vector fields derived from the DWI.
+
+For the output they formulated an elegant representation the metric using $n(n+1)/2 +1$ scalar values, rather than directly predicting all $n^2$ entries of the symmetric positive definite matrix. Predicting $n^2$ matrix entries with a network does not guarantee either symmetry or positive definiteness. To solve this, the authors construct $g(x)$ at each point (voxel) using a decomposition parameterized by an orthogonal rotation matrix $R$ and a diagonal matrix of positive eigenvalues $\Lambda$:
+
+$$
+g = R \Lambda R^\top
+$$
+
+
+A diagonal matrix $\Lambda = \mathrm{diag}(\lambda_1, \dots, \lambda_n)$ in dimension $n$ requires $n$ numbers. To enforce it to be positive the network predicts raw values $\mu_1, \dots, \mu_n$, which are exponenciated:
+
+$$
+\lambda_i = \exp(\mu_i) > 0
+$$
+
+For the rotation matrix, $R$ was parametrized using the Rodrigues' rotation formula:
+
+$$
+R = I + (\sin\theta) K + (1 - \cos\theta) K^2
+$$
+
+Where $K$ is an $n \times n$ matrix such that $K^\top = -K$. This definition implies that diagonal values are always zero and the lower triangle is fixed by the upper triangle, therefore $K$ requires only its upper triangular $n(n - 1)/2$ parameters. This parameterization uses $n$ channels for $\Lambda$, $n(n-1)/2$ for $K$, and one for the rotation angle $\theta$, giving a total of $n(n+1)/2 + 1$ output channels. For $n=3$, seven channels per voxel are enough to retrieve the metric.
+
+
 
 \subsection{From the Metric to Tracts}
 % Explain Christoffel symbol evaluation, initial position and direction,
