@@ -46,7 +46,7 @@ The term connectome is generally refered as a model of neural connections of a b
 % issue. Distinguish upstream orientation estimation from metric estimation.
 %[Explain the inverse diffusion tensor baseline and why matching a local direction does not guarantee that a geodesic follows its integral curve.]
 
-DWI data offers a starting point to study the geometry, as it yields a set of vector fields derived from the local diffusion of the water whithin axonal bundles. Early approaches as deterministic tractography computed the integral curve over the vector field associated to the most likely direction on each voxel, however to infer new unseen fibers, riemannian approaches were proposed, the goal shifted to compute a riemaniann metric whose length-minimising curves ---or geodesics---  fit to observed fiber tracks, once the metric is computed new geodesics could be infered. First methods were based on the inverse of the diffusion matrix to stablish the riemannian metric, this constuction penalised directions diverging from the observed DWI tracts, hoewver these methods exhibit accuracy limitation in the alignment of the geodesics to the integral curves and the problem of crossing fibers: ie., that the metrics estimated from these techniques were unable to consider multiple unaligned vector fields simultaneously. To address these issues, Dai et al proposes formulating the problem as a system of PDE and then using a suitable Self Supervised architechture to output the metric $g$.
+DWI data offers a starting point to study the geometry, as it yields a set of vector fields derived from the local diffusion of the water whithin axonal bundles. Early approaches as deterministic tractography computed the integral curve over the vector field associated to the most likely direction on each voxel, however to infer new unseen fibers, riemannian approaches were proposed, the goal shifted to compute a riemaniann metric whose length-minimising curves ---or geodesics---  fit to observed fiber tracks, once the metric is computed new geodesics could be infered. First methods were based on the inverse of the diffusion matrix. To stablish the riemannian metric, this constuction penalised directions diverging from the observed DWI tracts, hoewver these methods exhibit accuracy limitation in the alignment of the geodesics to the integral curves and the problem of crossing fibers: ie., that the metrics estimated from these techniques were unable to consider multiple unaligned vector fields simultaneously. To address these issues, Dai et al proposes formulating the problem as a system of PDE and then using a suitable Self Supervised architechture to output the metric $g$.
 
 
 
@@ -60,7 +60,7 @@ DWI data offers a starting point to study the geometry, as it yields a set of ve
 % and its Levi-Civita connection. Use the same notation throughout.
 %[Distinguish an integral curve from a geodesic path. Explain the role of constant speed.]
 
-A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ to the tangent space $T_xM$ at each point varying smoothly with $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a compact three-dimensional region in $\mathbb{R}^3$ with the Euclidean topology, so each tangent space is three-dimensional.
+A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ to the tangent space $T_xM$ varying smoothly with point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a compact three-dimensional region in $\mathbb{R}^3$ with the Euclidean topology, so each tangent space is three-dimensional.
 
 To compare two different points $x$ and $y$, consider a curve $\gamma(t)$ joining them. At each point along the curve, its velocity $\dot\gamma(t)$ is a tangent vector, so the metric at that location gives the curve’s infinitesimal length:
 
@@ -81,19 +81,28 @@ g(\gamma(t))
 |\varepsilon|\sqrt{\dot{\gamma}(t)^\top g(\gamma(t))\dot{\gamma}(t)}.
 $$
 
-Integrating infinitesimal lengths along the curve yields its total length. The distance between $x$ and $y$ is the length of the shortest of such $\gamma$ curves:
+Integrating infinitesimal lengths along the curve yields its total length. The distance between $x$ and $y$ is the length of the shortest of such curves:
 
 $$
 d_g(x,y)=\inf_{\gamma:x\to y}\int_0^1
 \sqrt{\dot\gamma(t)^\top g(\gamma(t))\dot\gamma(t)}\,dt.
 $$
 
-So the metric is acts as a location-dependent rule for measuring infinitesimal steps; the distance between points comes from aggregating along a path. The shortest paths under that rule are geodesics.
+ A Riemannian metric acts as a location-dependent rule for measuring infinitesimal steps; the distance between points comes from aggregating along a path. The shortest paths under that rule are geodesics.
 
 % OPTIONAL FIGURE SLOT (one column): an original 2D sketch of a direction
 % field, its integral curves, and geodesics under two candidate metrics.
 % Use this to introduce the distinction between fitting observed paths and
 % identifying a metric; label a schematic as such, not as an experiment.
+
+\subsection{The Levi-Civita condition}
+For every Riemannian metric $g$, there exists an operator $\nabla^g$, called the Levi-Civita
+covariant derivative. A regular curve $\gamma(t)$ is a geodesic up to reparametrization if and only if $\nabla^g_v v = \sigma v$, where $v = \dot{\gamma}(t)$ and $\sigma = \langle v, \nabla^g_v v \rangle_g / \|v\|_g^2$.
+
+
+In Euclidean space, a particle traces a straight line if its acceleration vector is parallel to its velocity. If the acceleration is strictly zero ($\ddot{\gamma} = 0$), the particle moves along a straight line at constant speed. If the acceleration is parallel to the velocity, ie: $\ddot{\gamma} = \sigma \dot{\gamma}$ for some scalar function $\sigma(t)$, the particle still traces a straight line, but speeding up or slowing down along the way. The equation $\nabla_v^g v = \sigma v$ is the generalization of this concept to a curved Riemannian manifold: the Levi-Civita covariant derivative $\nabla_v^g v$ computes the intrinsic acceleration of the curve, ie: the acceleration corrected for the curvature and changes of the manifold via the Christoffel symbols. Thus the condition  $\nabla_v^g v = \sigma v$ can be used to characterize geodesics.
+
+
 
 \subsection{Loss and Solution Selection}
 % State the objective from Eq. (1) with each term defined. Use Eq. (2) to
@@ -101,7 +110,18 @@ So the metric is acts as a location-dependent rule for measuring infinitesimal s
 % why several input fields constrain the same metric in crossing regions.
 % Distinguish the explicit regularizer in the formulation from the authors'
 % observation about implicit regularization in their implementation.
-[Identify the inputs and unknown. Explain what the residual measures.]
+%[Identify the inputs and unknown. Explain what the residual measures.]
+The inverse problem is to find a Riemannian metric g such that the observed v is a geodesic vector field, ie: its integral curves ar geodesics under such metric. In this case, one or more vector fields $\{v_1(x), \dots, v_m(x)\}$ are estimated from DWI. Assuming that flow lines should behave as geodesics, the objective is to fit a Riemannian metric $g(x)$ to the set of geodesic vector fields.
+
+Because an arbitrary set of crossing fields might not admit an exact, simultaneous metric solution, the paper formulates this as an optimization problem: estimate a metric tensor field $g(x)$ that minimizes the deviation from the Levi-Civita geodesic condition across all provided vector fields simultaneously:
+
+$$
+E(g) = \sum_{i=1}^m \left\| \nabla_{v_i}^g v_i - \sigma_i v_i \right\|^2 + \alpha \operatorname{Reg}(g)
+$$
+
+More precisely, this will be the loss function of the CEDNN.
+
+
 
 \section{Neural Metric Estimation and Geodesic Shooting}
 % Paper Sec. 3, Fig. 1, and highlighted finite differences and shooting on p. 6.
