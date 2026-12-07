@@ -30,16 +30,11 @@ Como **no dispones de GPU local**, dividimos el flujo de trabajo en dos partes:
 
 ---
 
-## 3. Estructura sugerida dentro de `experimentos sin llm/`
+## 3. Estructura dentro de `experimentos sin llm/`
 
-- `dai_repo_2d/` — copia intacta del repositorio oficial 2D de Dai et al. (`aarentai/Metric-Cnn-2D-IPMI`).
-- `dai_2d_core.py` — réplica limpia en PyTorch + NumPy puros de `DenseED`, `lin2mat_2d`, `matrix_exp_2d_safe`, `covariant_derivative_2d` y lectura `.nhdr`/`.raw` (3.063 píxeles exactos en HCP `100610`, sin depender de `SimpleITK`, `scikit-image`, `lazy_import` ni `numba`).
-- `01_distancias.py` — funciones de distancia (log-euclídea sin escala y Ebin 2D) + tests analíticos.
-- `02_entrenar_semillas.py` — entrenamiento controlado de $A_0, A_1$ (y semillas extra) guardando checkpoints y residuos.
-- `03_geodesicas.py` — integrador geodésico 2D (RK4) y comparación de trayectorias entre $A_0$ y $A_1$.
-- `04_sujeto_B.py` — comparación $A_0, A_1, B_0, B_1$ y matriz $4 \times 4$ sobre $M = M_A \cap M_B$ (soporta deformación angular controlada sobre HCP `100610`, `--dai-pair cos sin`, o dos sujetos reales `.npz`).
-- `Experimentos_2D_GDA.ipynb` — notebook completo listo para Google Colab con generación de figuras PDF/PNG para `report.tex`.
-- `outputs/` — resultados descargados de Colab (CSVs, campos `.npz`, figuras `.png`/`.pdf`).
+- `dai_repo_2d/` — repositorio oficial 2D de Dai et al. (`aarentai/Metric-Cnn-2D-IPMI`), del que importamos directamente `DenseED` (`Scripts/model.py`) y leemos el corte HCP `100610`.
+- `experimentos_2d.ipynb` — único notebook corto y autocontenido (5 celdas de código) con todo el estudio de las Fases 1, 2 y 3 y la generación de las 4 figuras PDF para `report.tex`.
+- `outputs/` — figuras y resultados generados en Colab.
 
 ---
 
