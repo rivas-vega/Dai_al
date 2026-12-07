@@ -9,3 +9,19 @@
 
 # Local BetaXiv Python environment
 /.venv-betaxiv/
+
+# Agent / IDE local folders
+/.agents/
+/.betaxiv/
+/.claude/
+/.gemini/
+
+# Cloned third-party repos (cloned automatically in Colab)
+/experimentos sin llm/dai_repo/
+/experimentos sin llm/dai_repo_2d/
+/experimentos sin llm/outputs/
+
+# Large previous results archive
+/results-20261127T132732Z-1-001.zip
+__pycache__/
+*.pyc

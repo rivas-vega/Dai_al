@@ -1,0 +1,141 @@
+% Editable TikZ reconstruction of Dai et al. (2023), Fig. 1.
+% Original: https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/main/Figures/architecture.png
+% Layer order checked at commit c923d2ef87c62f8b70aa7cee676365254e799b85:
+% Scripts/model3D.py and Scripts/MetricCnnTrainingInference.py.
+% Include inside a figure*; requires tikz and the arrows.meta library.
+\begingroup
+\definecolor{archblue}{HTML}{2369BB}
+\definecolor{archbluefill}{HTML}{E8F2FE}
+\definecolor{archorange}{HTML}{BF6800}
+\definecolor{archyellowfill}{HTML}{FCFCE2}
+\definecolor{archpurple}{HTML}{7054B3}
+\definecolor{archpurplefill}{HTML}{F0ECFC}
+\definecolor{archpink}{HTML}{A04891}
+\definecolor{archpinkfill}{HTML}{FCF0FA}
+\definecolor{archgreen}{HTML}{258743}
+\definecolor{archgreenfill}{HTML}{E7F9EB}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  x=1cm,y=1cm,
+  font=\sffamily\bfseries\fontsize{7.5}{8.5}\selectfont,
+  line width=.55pt,
+  archop/.style={rectangle,rounded corners=.6pt,minimum height=17mm,
+    inner sep=1.2pt,outer sep=0pt,align=center},
+  norm/.style={archop,minimum width=6mm,draw=archblue!18,
+    fill=archbluefill,text=archblue},
+  conv/.style={archop,minimum width=4mm,draw=archorange!20,
+    fill=archyellowfill,text=archorange},
+  upsample/.style={archop,minimum width=9mm,draw=archgreen!18,
+    fill=archgreenfill,text=archgreen},
+  transition/.style={archop,minimum width=4.5mm,draw=archpurple!25,
+    fill=archpurplefill,text=archpurple},
+  dense/.style={archop,minimum width=4.5mm,draw=archpink!18,
+    fill=archpinkfill,text=archpink},
+  flow/.style={draw=black!60,-{Stealth[length=1.7mm,width=1.25mm]}},
+  detail/.style={draw=black!40,dashed},
+  block/.style={draw=black!40,dashed,rounded corners=.6pt},
+  annotation/.style={align=center,inner sep=1.5pt,text=black!78},
+]
+% The module expansions and their dashed guides retain the original layout.
+\draw[detail] (1.20,5.15) -- (3.73,3.925);
+\draw[detail] (2.05,5.15) -- (4.18,3.925);
+\draw[detail] (3.00,5.15) -- (5.175,3.50);
+\draw[detail] (5.30,5.15) -- (5.625,3.50);
+\draw[detail] (6.35,5.15) -- (7.475,3.50);
+\draw[detail] (9.70,5.15) -- (7.925,3.50);
+\draw[detail] (10.75,5.15) -- (9.675,4.20);
+\draw[detail] (15.60,5.15) -- (10.125,4.20);
+
+% Dense layer: BN + ReLU, convolution, and concatenation in the block.
+\node[norm] (dn) at (1.20,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[conv] (dc) at (2.05,6.00) {\rotatebox{90}{Conv (3/1/1)}};
+\draw[flow] (dn.east) -- (dc.west);
+
+% Down transition.
+\node[norm] (tn1) at (3.00,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[conv] (tc1) at (3.85,6.00) {\rotatebox{90}{Conv (1/1/0)}};
+\node[norm] (tn2) at (4.50,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[conv] (tc2) at (5.30,6.00) {\rotatebox{90}{Conv (3/2/1)}};
+\draw[flow] (tn1.east) -- (tc1.west);
+\draw[flow] (tc1.east) -- (tn2.west);
+\draw[flow] (tn2.east) -- (tc2.west);
+
+% First up transition.
+\node[norm] (u1n1) at (6.35,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[conv] (u1c1) at (7.20,6.00) {\rotatebox{90}{Conv (1/1/0)}};
+\node[norm] (u1n2) at (7.85,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[upsample] (u1up) at (8.80,6.00) {\rotatebox{90}{\shortstack{Nearest\\Upsampling\\(2)}}};
+\node[conv] (u1c2) at (9.70,6.00) {\rotatebox{90}{Conv (3/1/1)}};
+\draw[flow] (u1n1.east) -- (u1c1.west);
+\draw[flow] (u1c1.east) -- (u1n2.west);
+\draw[flow] (u1n2.east) -- (u1up.west);
+\draw[flow] (u1up.east) -- (u1c2.west);
+
+% Last up transition, including the seven-channel projection.
+\node[norm] (u2n1) at (10.75,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[conv] (u2c1) at (11.60,6.00) {\rotatebox{90}{Conv (3/1/1)}};
+\node[norm] (u2n2) at (12.25,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[upsample] (u2up) at (13.20,6.00) {\rotatebox{90}{\shortstack{Nearest\\Upsampling\\(2)}}};
+\node[conv] (u2c2) at (14.10,6.00) {\rotatebox{90}{Conv (3/1/1)}};
+\node[norm] (u2n3) at (14.75,6.00) {\rotatebox{90}{\shortstack{Batch Norm\\+ReLU}}};
+\node[conv] (u2c3) at (15.60,6.00) {\rotatebox{90}{Conv (5/1/2)}};
+\draw[flow] (u2n1.east) -- (u2c1.west);
+\draw[flow] (u2c1.east) -- (u2n2.west);
+\draw[flow] (u2n2.east) -- (u2up.west);
+\draw[flow] (u2up.east) -- (u2c2.west);
+\draw[flow] (u2c2.east) -- (u2n3.west);
+\draw[flow] (u2n3.east) -- (u2c3.west);
+
+% Main encoder-decoder. Ellipses stand for the remaining dense layers.
+\node[conv,minimum height=31mm] (initial) at (3.20,2.65)
+  {\rotatebox{90}{Conv (7/2/3)}};
+\draw[block] (3.60,.75) rectangle (4.95,4.10);
+\node[dense,minimum height=25.5mm] (b1a) at (3.95,2.65)
+  {\rotatebox{90}{Dense Layer}};
+\node[dense,minimum height=25.5mm] (b1b) at (4.62,2.65)
+  {\rotatebox{90}{$\cdots$}};
+\node[annotation,text=black!50] at (4.275,1.02) {Dense\\Block 1};
+\node[transition] (down) at (5.40,2.65) {\rotatebox{90}{Down Trans}};
+\draw[block] (5.85,1.10) rectangle (7.25,3.60);
+\node[dense] (b2a) at (6.20,2.65) {\rotatebox{90}{Dense Layer}};
+\node[dense] (b2b) at (6.90,2.65) {\rotatebox{90}{$\cdots$}};
+\node[annotation,text=black!50] at (6.55,1.43) {Dense\\Block 2};
+\node[transition] (up1) at (7.70,2.65) {\rotatebox{90}{Up Trans 1}};
+\draw[block] (8.10,.75) rectangle (9.45,4.10);
+\node[dense,minimum height=25.5mm] (b3a) at (8.45,2.65)
+  {\rotatebox{90}{Dense Layer}};
+\node[dense,minimum height=25.5mm] (b3b) at (9.12,2.65)
+  {\rotatebox{90}{$\cdots$}};
+\node[annotation,text=black!50] at (8.775,1.02) {Dense\\Block 3};
+\node[transition,minimum height=31mm] (up2) at (9.90,2.65)
+  {\rotatebox{90}{Up Trans 2}};
+\foreach \a/\b in {initial/b1a,b1a/b1b,b1b/down,down/b2a,b2a/b2b,b2b/up1,up1/b3a,b3a/b3b,b3b/up2}
+  \draw[flow] (\a.east) -- (\b.west);
+
+\node[annotation] (input) at (1.95,.33)
+  {Input: concatenated vector fields\\$(3m)\times h\times w\times d$};
+\draw[flow] (input.north) |- (initial.west);
+
+% Metric reconstruction and differential loss, as in the original figure.
+\node[annotation] (parameters) at (14.05,3.92)
+  {Output: parameter field\\$7\times h\times w\times d$};
+\draw[flow] (up2.east) -- (10.55,2.65) -- (10.55,4.55)
+  -- (14.05,4.55) -- (parameters.north);
+\node[annotation,anchor=east] at (13.91,3.36) {Eigencomposition};
+\node[annotation,anchor=west] at (14.19,3.36) {Rodrigues' rotation formula};
+\node[annotation] (metric) at (14.05,2.78)
+  {SPD matrix field\\$3\times3\times h\times w\times d$};
+\draw[flow] (parameters.south) -- (metric.north);
+\node[annotation] (dg) at (12.00,1.98)
+  {Derivative of metric field\\by central finite differences};
+\node[annotation] (dv) at (16.25,1.98)
+  {Input vector fields and their\\derivatives by central\\finite differences};
+\draw[flow] (metric.west) -| (dg.north);
+\node[annotation] (loss) at (14.05,.48)
+  {Loss function:\\[2pt]$\displaystyle\sum_{i=1}^{m}
+    \bigl\|\nabla^g_{v_i}v_i-\sigma_i v_i\bigr\|_2^2$};
+\draw[draw=black!60] (dg.south) -- (12.00,1.20) -- (16.25,1.20) -- (dv.south);
+\draw[flow] (metric.south) -- (loss.north);
+\end{tikzpicture}%
+}
+\endgroup

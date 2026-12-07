@@ -1,6 +1,8 @@
 \documentclass[sigconf,nonacm]{acmart}
 \citestyle{acmauthoryear}
 \settopmatter{printacmref=false,printccs=false,printfolios=true}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
 
 \title{Geodesic Tractography and the Geometry of the Brain Connectome}
 \author{Pedro Rivas-Vega\textsuperscript{1}, Paula España-Fontán\textsuperscript{1}}
@@ -17,7 +19,7 @@
 %[State the inverse problem, the paper's key finding, and the question your report investigates.]
 
 
-Modeling the human connectome in such a way that faithfully represents brain pathways from difusion-weighted magnetic resonance imaging (DWI) is a problem that has been addresed from different perspectives in the field of brain tractography. Dai et al propose leveraging the power of deep learning by first formulating it as an inverse geometric problem and then using a CEDNN to approximate its solution. Using this pipeline, Dai et al search a Riemanian metric whose geodesics are compatible with the DWI vector fields of a given brain. Modeling brain fibers with geodesics emerging from a compatible Riemanian metric solves the crosing fibers limitation on previous approaches thus theoreticaly delivering a better model of the brain connectome. As Dai et al state, such a model is required in order to statistically study the variability and differences within brain connectomes. However we expose that Dai's approach suffers of identifycability issues, i.e: the same brain can output several metrics thus invalidating the comparison among individuals. We propose addresing this problem by first accounting the uncertainty and modeling the connectome as a distribution on the ebin space, and secondly by looking for brain-invariant representations.
+Modeling the human connectome in such a way that faithfully represents brain pathways from difusion-weighted magnetic resonance imaging (DWI) is a problem that has been addresed from different perspectives in the field of brain tractography. Dai et al propose leveraging the power of deep learning by first formulating it as an inverse geometric problem and then using a CEDNN to approximate its solution. Using this pipeline, Dai et al search a Riemanian metric whose geodesics are compatible with the DWI vector fields of a given brain. Modeling brain fibers with geodesics emerging from a compatible Riemanian metric solves the crosing fibers limitation on previous approaches thus theoreticaly delivering a better model of the brain connectome. As Dai et al state, such a model is required in order to statistically study the variability and differences within brain connectomes. However we expose that Dai's approach suffers of identifycability issues, i.e: the same brain can output several metrics thus invalidating the comparison among individuals. We propose addresing this problem by first accounting the uncertainty and modeling the connectome as a distribution on the Ebin space, and secondly by looking for brain-invariant representations.
 
 \end{abstract}
 
@@ -53,16 +55,14 @@ DWI data offers a starting point to study the geometry, as it yields a set of ve
 
 
 
-\section{The Inverse Metric Problem}
+\section{The Inverse Problem}
 % Highlights on pp. 3--4 and Eqs. (1)--(2).
-\subsection{Integral Curves and Geodesics}
+\subsection{Riemannian Metrics}
 % Introduce the bounded 2D/3D domain, tangent vectors, a smooth SPD metric,
 % and its Levi-Civita connection. Use the same notation throughout.
 %[Distinguish an integral curve from a geodesic path. Explain the role of constant speed.]
 
-A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ (in finite dimension, a symmetric positive definite matrix) to the tangent space $T_xM$ varying smoothly with point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a compact three-dimensional region in $\mathbb{R}^3$ with the Euclidean topology, so each tangent space is three-dimensional.
-
-To compare two different points $x$ and $y$, consider a curve $\gamma(t)$ joining them. At each point along the curve, its velocity $\dot\gamma(t)$ is a tangent vector, so the metric at that location gives the curve’s infinitesimal length:
+A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ (in finite dimension, a symmetric positive definite matrix) to each tangent space $T_xM$ varying smoothly with point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a bounded three-dimensional region in $\mathbb{R}^3$, so each tangent space is also three-dimensional. To measure the distance between two different points $x$ and $y$, let $\gamma(t)$ be a curve joining them, at each point along the curve, its velocity $\dot\gamma(t)$ is a tangent vector, so the metric at that location gives the curve’s infinitesimal length:
 
 For a small time step $\varepsilon$, the curve moves from $\gamma(t)$ to $\gamma(t+\varepsilon)$. By the definition of velocity:
 
@@ -70,7 +70,7 @@ $$
 \gamma(t+\varepsilon)-\gamma(t)\approx \varepsilon\,\dot{\gamma}(t).
 $$
 
-That displacement is based at $\gamma(t)$, thus the local metric $g(\gamma(t))$ measures its length. The metric squared length for a vector $v$ is $v^\top g v$, therefore the step has length:
+That displacement is based at $\gamma(t)$, thus the local metric $g(\gamma(t))$ measures its length. The metric squared length norm for a vector $v$ is $\langle v, v \rangle_g$, therefore the step has length:
 
 $$
 \Delta s \approx \sqrt{
@@ -88,7 +88,7 @@ d_g(x,y)=\inf_{\gamma:x\to y}\int_0^1
 \sqrt{\dot\gamma(t)^\top g(\gamma(t))\dot\gamma(t)}\,dt.
 $$
 
- A Riemannian metric acts as a location-dependent rule for measuring infinitesimal steps; the distance between points comes from aggregating along a path. The shortest paths under that rule are geodesics.
+ A Riemannian metric acts as a location dependent rule for measuring infinitesimal steps, the distance between points comes from aggregating along a path. The shortest paths under that rule are geodesics.
 
 % OPTIONAL FIGURE SLOT (one column): an original 2D sketch of a direction
 % field, its integral curves, and geodesics under two candidate metrics.
@@ -104,41 +104,41 @@ In Euclidean space, a particle traces a straight line if its acceleration vector
 
 
 
-\subsection{Loss and Solution Selection}
+\subsection{The Loss Function}
 % State the objective from Eq. (1) with each term defined. Use Eq. (2) to
 % locate the spatial derivatives of the vector fields and metric. Explain
 % why several input fields constrain the same metric in crossing regions.
 % Distinguish the explicit regularizer in the formulation from the authors'
 % observation about implicit regularization in their implementation.
 %[Identify the inputs and unknown. Explain what the residual measures.]
-The inverse problem is to find a Riemannian metric g such that the observed v is a geodesic vector field, ie: its integral curves ar geodesics under such metric. In this case, one or more vector fields $\{v_1(x), \dots, v_m(x)\}$ are estimated from DWI. Assuming that flow lines should behave as geodesics, the objective is to fit a Riemannian metric $g(x)$ to the set of geodesic vector fields.
+The inverse problem is to find a Riemannian metric g such that the observed v is a geodesic vector field, ie: its integral curves are geodesics under such metric. However, in the paper one or more vector fields $\{v_1(x), \dots, v_m(x)\}$ are estimated from DWI. Assuming that flow lines should behave as geodesics, the objective translates to fiting a Riemannian metric $g(x)$ to the set of geodesic vector fields.
 
-Because an arbitrary set of crossing fields might not admit an exact, simultaneous metric solution, the paper formulates this as an optimization problem: estimate a metric tensor field $g(x)$ that minimizes the deviation from the Levi-Civita geodesic condition across all provided vector fields simultaneously:
+Because an arbitrary set of vector fields might not admit an exact, metric solution of the inverse problem, the paper formulates this as an optimization problem: estimate a metric tensor field $g(x)$ that minimizes the deviation from the Levi-Civita geodesic condition across all provided vector fields simultaneously:
 
 $$
 E(g) = \sum_{i=1}^m \left\| \nabla_{v_i}^g v_i - \sigma_i v_i \right\|^2 + \alpha \operatorname{Reg}(g)
 $$
 
-More precisely, this will be used as a self supervised loss.
-
-The purpose of $\mathrm{Reg}(g)$ is to penalize undesirable properties and favor smoother or well behaved metrics. In practice, the authors allege that parameterizing the metric with a convolutional encoder-decoder neural network (CEDNN) already provides strong implicit regularization making hand crafted regularization terms redundant.
+More precisely, this will be used as a self supervised loss. The purpose of $\mathrm{Reg}(g)$ is to penalize undesirable properties and favor smoother or well behaved metrics. In practice, the authors allege that parameterizing the metric with a convolutional encoder-decoder neural network (CEDNN) already provides strong implicit regularization making hand crafted regularization terms redundant.
 
 
-\section{Neural Metric Estimation and Geodesic Shooting}
+\section{Implementation}
 % Paper Sec. 3, Fig. 1, and highlighted finite differences and shooting on p. 6.
 % Synthesis handoff: use your Method notes to decide which implementation
 % choices deserve detail.
-\subsection{From Vector Fields to a Positive-Definite Metric}
+\subsection{Metric Estimation using a CEDNN}
+\label{sec:metric-estimation}
 % Explain the input/output shapes, the role of the convolutional encoder and
 % decoder, the eigencomposition, and how positive eigenvalues enforce SPD.
 % Identify how the discretized residual supplies supervision.
 
-Dai's implementation make use of a CEDNN to approximate the solution. This convolutional approach aims to leverage the local spatial depence of the input. They also use dense blocks to improve the information flow in the network (as intended in residual neural networks), without introducing any optimization difficulty. A dense block is a group of neural network layers where each layer receives the outputs of all earlier layers in that block.
+Dai's implementation make use of a CEDNN to approximate the solution. This convolutional approach aims to leverage the local spatial depence on the input. They also use dense blocks to improve the information flow in the network (as intended in residual neural networks). A dense block is a group of neural network layers where each layer receives the outputs of all earlier layers in that block.
+
 
 
 In this case, the network takes an m $\times$ n-channel input, where n is the dimension of the vector field (3 for the brain data) and m is the number of vector fields derived from the DWI.
 
-For the output they formulated an elegant representation the metric using $n(n+1)/2 +1$ scalar values, rather than directly predicting all $n^2$ entries of the symmetric positive definite matrix. Predicting $n^2$ matrix entries with a network does not guarantee either symmetry or positive definiteness. To solve this, the authors construct $g(x)$ at each point (voxel) using a decomposition parameterized by an orthogonal rotation matrix $R$ and a diagonal matrix of positive eigenvalues $\Lambda$:
+For the output they formulated an elegant representation of the metric using $n(n+1)/2 +1$ scalar values, rather than directly predicting all $n^2$ entries of the symmetric positive definite matrix. Predicting $n^2$ matrix entries with a network does not guarantee either symmetry or positive definiteness. To solve this, the authors construct $g(x)$ at each point (voxel) using a decomposition parameterized by an orthogonal rotation matrix $R$ and a diagonal matrix of positive eigenvalues $\Lambda$:
 
 $$
 g = R \Lambda R^\top
@@ -160,8 +160,28 @@ $$
 Where $K$ is an $n \times n$ matrix such that $K^\top = -K$. This definition implies that diagonal values are always zero and the lower triangle is fixed by the upper triangle, therefore $K$ requires only its upper triangular $n(n - 1)/2$ parameters. This parameterization uses $n$ channels for $\Lambda$, $n(n-1)/2$ for $K$, and one for the rotation angle $\theta$, giving a total of $n(n+1)/2 + 1$ output channels. For $n=3$, seven channels per voxel are enough to retrieve the metric.
 
 
+\subsection{Architecture and pipeline}
+
+\label{sec:architecture-pipeline}
+
+Figure~\ref{fig:architecture-pipeline} summarizes how the network, the metric construction and the loss fit together in the implementation of \citet{dai2023}. The lower part follows the vector fields through the network, while the upper row details the operations inside a dense layer and each transition. The encoder progressively reduces the spatial resolution to combine information from neighboring voxels, and the decoder recovers the original resolution so that the output can describe the geometry at each voxel.\footnote{See the authors' \href{https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/c923d2ef87c62f8b70aa7cee676365254e799b85/Scripts/model3D.py}{architecture} and \href{https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/c923d2ef87c62f8b70aa7cee676365254e799b85/Scripts/MetricCnnTrainingInference.py}{training} scripts in Metric-Cnn-3D-IPMI, commit \texttt{c923d2e}.}
+
+\begin{figure*}[t]
+  \centering
+  \input{figures/architecture-pipeline.tex}
+  \caption{3D encoder-decoder and geometric training pipeline, redrawn in TikZ from Fig.~1 of \citet{dai2023} and checked against their implementation. The upper row expands a dense layer and the three transition modules; dashed lines associate each expansion with the lower network. In a Conv box, $k/s/p$ denotes kernel size, stride, and padding; nearest upsampling uses scale factor 2. Here $h,w,d$ are the volume dimensions and $m$ is the number of vector fields. Shapes omit the batch dimension. The metric block shows the intended SPD construction (Section~\ref{sec:metric-estimation}); squared residuals agree with the paper's objective and the code's masked mean squared error.}
+  \Description{A left-to-right 3D DenseNet encoder-decoder with three dense blocks, one down transition and two up transitions. Expanded module definitions appear above. Seven output channels feed a metric construction, followed by finite differences of the metric and vector fields and a geodesic residual loss.}
+  \label{fig:architecture-pipeline}
+\end{figure*}
+
+Following the network from left to right, the initial $7\times7\times7$ convolution produces 48 feature channels and halves the spatial resolution. After the first dense block, the down transition reduces the number of channels with a $1\times1\times1$ convolution and halves the resolution again with a strided $3\times3\times3$ convolution. Thus, the second dense block works at one-quarter of the input resolution in each spatial direction, assuming grid dimensions divisible by four. In the authors' training example, the three dense blocks contain 40, 30, and 40 layers, respectively, with each layer adding 16 feature channels.
+
+The decoder reverses these changes in scale through the two up transitions. Each combines nearest-neighbor upsampling by a factor of two with convolutions to refine the features. The third dense block lies between these transitions, at half resolution. Finally, a $5\times5\times5$ convolution produces seven values per voxel at the original resolution. These are the seven parameters introduced in Section~\ref{sec:metric-estimation}, from which the metric $g$ is constructed.
+
+Once the metric is constructed, the right side of the figure shows how it enters the training process. Central finite differences approximate the spatial derivatives of both the metric and the observed vector fields. The metric derivatives allow the computation of the Christoffel symbols, which together with the vector-field derivatives give the covariant acceleration used in the loss.\footnote{The code uses second-order central differences with unit grid spacing and excludes the outermost grid faces from the loss. In \texttt{Scripts/pde.py}, the tangential component is computed using the Euclidean projection $\sigma_i=v_i^\top(\nabla^g_{v_i}v_i)/(v_i^\top v_i)$ for nonzero vectors, whereas the paper uses the $g$-inner product. Both give zero residual when the acceleration is parallel to the field, but differ away from this condition.} The network weights are then updated using Adadelta to reduce the squared residual of the geodesic condition. Thus, the observed fields themselves provide the supervision, without requiring a reference metric. In the released example this optimization is performed on one subject's volume with a single input vector field. The resulting metric can then be used to compute tracts as described in Section~\ref{sec:metric-to-tracts}.
 
 \subsection{From the Metric to Tracts}
+\label{sec:metric-to-tracts}
 % Explain Christoffel symbol evaluation, initial position and direction,
 % and the integration step. Consider an original pipeline diagram.
 [Describe how geodesic shooting produces curves from the estimated field.]
