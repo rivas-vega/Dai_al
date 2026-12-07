@@ -261,12 +261,14 @@ def integrar_curva_integral(
         paso = float(np.linalg.norm(step_vec))
         if paso < 1e-12:
             break
+        if longitud + paso >= max_longitud and paso > 0:
+            frac = (max_longitud - longitud) / paso
+            trayectoria.append(pos + frac * step_vec)
+            break
         pos = pos + step_vec
         dir_actual = step_vec / paso
         longitud += paso
         trayectoria.append(pos.copy())
-        if longitud >= max_longitud:
-            break
 
     return np.array(trayectoria, dtype=np.float64)
 
@@ -321,34 +323,14 @@ def distancia_extremos(c1: np.ndarray, c2: np.ndarray) -> float:
 # ---------------------------------------------------------------------------
 def leer_vector_field_nhdr(nhdr_path: Path) -> np.ndarray:
     """
-    Lee el archivo `100610_vector_field.nhdr` (y su `.raw`) devolviendo un array
-    de forma (H, W, 2) alineado con `mask` de forma (145, 174).
-    Usa SimpleITK si está disponible, o un lector puro en NumPy como respaldo.
+    Lee el archivo `100610_vector_field.nhdr` (y su `.raw`) en NumPy puro
+    devolviendo un array de forma (H, W, 2) alineado con `mask` de forma (145, 174).
     """
-    try:
-        import SimpleITK as sitk
-        arr = sitk.GetArrayFromImage(sitk.ReadImage(str(nhdr_path)))
-        # En dataset.py de Dai: sitk devuelve (145, 174, 2) -> coincide con (H, W, 2)
-        return np.asarray(arr, dtype=np.float64)
-    except ImportError:
-        pass
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from dai_2d_core import leer_nhdr_raw
 
-    header = {}
-    with open(nhdr_path, "r") as f:
-        for line in f:
-            line = line.strip()
-            if ":" in line and not line.startswith("#"):
-                k, v = line.split(":", 1)
-                header[k.strip().lower()] = v.strip()
-
-    sizes = [int(x) for x in header["sizes"].split()]  # en nhdr: [2, 174, 145]
-    raw_file = nhdr_path.parent / header["data file"]
-    dtype_map = {"float": np.float32, "double": np.float64}
-    dtype = dtype_map.get(header["type"].lower(), np.float32)
-
-    data = np.fromfile(raw_file, dtype=dtype)
-    # NRRD guarda en orden Fortran respecto a `sizes` -> en C-order es sizes[::-1] = (145, 174, 2)
-    return data.reshape(sizes[::-1]).astype(np.float64)
+    return leer_nhdr_raw(Path(nhdr_path)).astype(np.float64)
 
 
 # ---------------------------------------------------------------------------
@@ -529,10 +511,14 @@ def main():
     dt_checks = [r["control_dt_mitad"] for r in filas if np.isfinite(r["control_dt_mitad"])]
     print(f"  Control numérico (dt vs dt/2 en A0, θ=0°): mediana = {np.median(dt_checks):.3e} px")
 
-    # Figura de Fase 2 (importamos matplotlib solo aquí para que --test funcione sin él)
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    # Figura de Fase 2 (opcional si matplotlib está instalado)
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print(f"\n[Aviso] matplotlib no instalado; CSV guardado en: {out_dir}")
+        return
 
     fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.6), dpi=160)
 

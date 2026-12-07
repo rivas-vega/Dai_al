@@ -4,29 +4,9 @@
 Bloque 4 (Fase 3): Variabilidad intra-sujeto vs. inter-sujeto (A0, A1, B0, B1).
 
 Entrena dos semillas (0 y 1) para el sujeto A y dos semillas (0 y 1) para el
-sujeto B en la MISMA rejilla 2D, y calcula la matriz de distancias 4x4 sobre la
-máscara común M = M_A ∩ M_B (tanto en distancia log-euclídea sin escala como en
-distancia de Ebin normalizada por área).
-
-Soporta dos modos de entrada:
-  1) Dos muestras ya incluidas en `dai_repo_2d/Brains/` (por ejemplo `cos` y `sin`,
-     100x100, sin necesidad de descargar DWI):
-       python3 04_sujeto_B.py \
-           --dai-repo "/content/drive/MyDrive/experimentos_sin_llm/dai_repo_2d" \
-           --dai-pair cos sin \
-           --output-dir "/content/drive/MyDrive/experimentos_sin_llm/outputs/fase3_cos_sin" \
-           --epochs 1001
-
-  2) Dos sujetos reales preparados en la misma plantilla 2D como archivos `.npz`
-     (cada `.npz` debe contener `field` de forma (2, H, W) y `mask` de forma (H, W)):
-       python3 04_sujeto_B.py \
-           --dai-repo "/content/drive/MyDrive/experimentos_sin_llm/dai_repo_2d" \
-           --input-a "/content/drive/MyDrive/experimentos_sin_llm/datos/sujeto_A.npz" \
-           --input-b "/content/drive/MyDrive/experimentos_sin_llm/datos/sujeto_B.npz" \
-           --output-dir "/content/drive/MyDrive/experimentos_sin_llm/outputs/fase3_real" \
-           --epochs 1001
-
-Pensado para ejecutarse en Google Colab (GPU si hay disponible; CPU como respaldo).
+sujeto B en la MISMA rejilla 2D usando `dai_2d_core.py` (PyTorch + NumPy puros,
+sin SimpleITK/scikit-image/lazy_import), y calcula la matriz de distancias 4x4
+sobre la máscara común M = M_A ∩ M_B (log-euclídea sin escala y Ebin normalizada).
 """
 
 import argparse
@@ -37,23 +17,12 @@ import time
 from importlib import import_module
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
 
-# ---------------------------------------------------------------------------
-# 1. Carga unificada de entradas (mismo contrato para A y para B)
-# ---------------------------------------------------------------------------
 def cargar_desde_npz(path: Path, device: torch.device):
-    """
-    Carga un archivo .npz preparado con la misma receta para A y B.
-    Debe contener:
-      - `field`: (2, H, W) o (H, W, 2) campo de direcciones 2D
-      - `mask`:  (H, W) máscara binaria de sustancia blanca
-    """
+    """Carga un archivo .npz con `field` (2, H, W) o (H, W, 2) y `mask` (H, W)."""
     data = np.load(path)
     field = np.asarray(data["field"], dtype=np.float32)
     mask = np.asarray(data["mask"], dtype=bool)
@@ -65,25 +34,47 @@ def cargar_desde_npz(path: Path, device: torch.device):
     )
     assert np.all(np.isfinite(field)), f"Valores no finitos en {path}"
 
-    # Reescalamos igual que ImageDataset de Dai (*1000) solo si es unitario (opcional)
     v_t = torch.from_numpy(field).to(device).float()
     m_t = torch.from_numpy(mask.astype(np.float32)).to(device).float()
     return v_t, m_t, mask
 
 
-def cargar_desde_dai(dai_repo: Path, sample_name: str, device: torch.device, mod02):
-    """
-    Carga una muestra directamente desde `dai_repo_2d/Brains/<sample_name>`
-    usando el cargador compatible con scikit-image moderno de 02_entrenar_semillas.py.
-    """
-    v_t, m_t = mod02.cargar_muestra_dai(dai_repo, sample_name, device)
+def cargar_desde_dai(dai_repo: Path, sample_name: str, device: torch.device, core_mod):
+    """Carga una muestra desde `dai_repo_2d/Brains/<sample_name>` en NumPy+PyTorch puros."""
+    v_t, m_t = core_mod.cargar_muestra_dai(dai_repo, sample_name, device)
     mask_np = m_t.detach().cpu().numpy().astype(bool)
     return v_t, m_t, mask_np
 
 
-# ---------------------------------------------------------------------------
-# 2. Entrenamiento de un ajuste (sujeto, semilla) con recorte adaptable a (H, W)
-# ---------------------------------------------------------------------------
+def cargar_desde_dai_perturbado(
+    dai_repo: Path, sample_name: str, angulo_max_deg: float, device: torch.device, core_mod
+):
+    """
+    Construye un experimento controlado A vs B sobre el corte real HCP `100610`:
+      - Sujeto A: campo original de `sample_name` (3.063 píxeles válidos).
+      - Sujeto B: deformación suave y conocida de las orientaciones de A en la
+        MISMA máscara (cobertura 100%, cero error de registro):
+            delta_theta(r, c) = angulo_max * sin(pi * r / H) * sin(pi * c / W).
+      Permite comprobar si una diferencia anatómica controlada de `angulo_max_deg`
+      grados queda enmascarada o no por la variabilidad entre semillas de entrenamiento.
+    """
+    vA_t, m_t = core_mod.cargar_muestra_dai(dai_repo, sample_name, device)
+    mask_np = m_t.detach().cpu().numpy().astype(bool)
+    vA_np = vA_t.detach().cpu().numpy()  # (2, H, W)
+    _, H, W = vA_np.shape
+
+    rr = np.linspace(0.0, np.pi, H)[:, None]
+    cc = np.linspace(0.0, np.pi, W)[None, :]
+    dtheta = np.deg2rad(angulo_max_deg) * np.sin(rr) * np.sin(cc)  # (H, W)
+    cos_t, sin_t = np.cos(dtheta), np.sin(dtheta)
+
+    vB_np = np.empty_like(vA_np)
+    vB_np[0] = cos_t * vA_np[0] - sin_t * vA_np[1]
+    vB_np[1] = sin_t * vA_np[0] + cos_t * vA_np[1]
+    vB_t = torch.from_numpy(vB_np).to(device).float()
+    return vA_t, m_t, mask_np, vB_t, m_t.clone(), mask_np.copy()
+
+
 def entrenar_ajuste(
     etiqueta: str,
     seed: int,
@@ -92,24 +83,18 @@ def entrenar_ajuste(
     epochs: int,
     lr: float,
     output_dir: Path,
-    DenseED_cls,
-    tensors_mod,
-    riemann_mod,
+    core_mod,
     mod02,
     device: torch.device,
 ):
-    """
-    Entrena un ajuste (por ejemplo A0, A1, B0 o B1) sobre la máscara válida del
-    sujeto correspondiente y devuelve el campo final g (H, W, 2, 2) y el residuo relativo.
-    """
     print(f"\n================ Ajuste {etiqueta} (seed={seed}) ================")
     mod02.fijar_semilla(seed)
 
     criterion = torch.nn.MSELoss()
-    loss_id = mod02.calcular_residuo_identidad(vector_lin, mask, riemann_mod, criterion)
+    loss_id = mod02.calcular_residuo_identidad(vector_lin, mask, core_mod, criterion)
 
     H, W = mask.shape
-    model = DenseED_cls(
+    model = core_mod.DenseED(
         in_channels=2,
         out_channels=3,
         imsize=100,
@@ -127,26 +112,16 @@ def entrenar_ajuste(
         optimizer, mode="min", factor=0.5
     )
 
-    input_batch = vector_lin.unsqueeze(0)  # (1, 2, H, W)
+    input_batch = vector_lin.unsqueeze(0)
     t0 = time.time()
     last_rel = None
     g_final = None
 
     for epoch in range(epochs):
-        u_raw = model(input_batch)
-        # Recorte centrado adaptable a cualquier (H, W):
-        #   - para 145x174 (salida 148x176) coincide con [..., 1:146, 1:175] de Dai
-        #   - para 100x100 (salida 100x100) toma [..., 0:100, 0:100]
-        dh = u_raw.shape[-2] - H
-        dw = u_raw.shape[-1] - W
-        r0, c0 = dh // 2, dw // 2
-        u_pred = u_raw[..., r0 : r0 + H, c0 : c0 + W].squeeze(0)
-
-        s_pred = tensors_mod.lin2mat(u_pred)
-        metric_mat = mod02.matrix_exp_2d_safe(s_pred)
-        loss = mod02.calcular_residuo_geodesico(
-            metric_mat, vector_lin, mask, riemann_mod, criterion
-        )
+        u_pred = mod02.recorte_centrado(model(input_batch), H, W).squeeze(0)
+        s_pred = core_mod.lin2mat_2d(u_pred)
+        metric_mat = core_mod.matrix_exp_2d_safe(s_pred)
+        loss = mod02.calcular_residuo_geodesico(metric_mat, vector_lin, mask, core_mod, criterion)
         rel_loss = float(loss.item()) / loss_id
 
         if epoch in {0, 100, 250, 500, epochs - 1}:
@@ -177,10 +152,15 @@ def entrenar_ajuste(
     return g_final, last_rel
 
 
-# ---------------------------------------------------------------------------
-# 3. Figura de la matriz 4x4 de distancias (Log-euclídea y Ebin)
-# ---------------------------------------------------------------------------
 def dibujar_matrices_4x4(etiquetas, mat_le, mat_eb, output_dir: Path):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("  [Aviso] matplotlib no instalado en este entorno; omitiendo PNG local.")
+        return
+
     fig, axes = plt.subplots(1, 2, figsize=(9.6, 4.2), dpi=160)
     datos = [
         (mat_le, "Log-euclídea sin escala ($M = M_A \\cap M_B$)"),
@@ -198,7 +178,7 @@ def dibujar_matrices_4x4(etiquetas, mat_le, mat_eb, output_dir: Path):
                 ax.text(
                     j, i, f"{M[i, j]:.3f}",
                     ha="center", va="center",
-                    color="white" if M[i, j] > 0.6 * np.max(M) else "black",
+                    color="white" if M[i, j] > 0.6 * max(np.max(M), 1e-12) else "black",
                     fontsize=9,
                 )
         plt.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
@@ -208,27 +188,28 @@ def dibujar_matrices_4x4(etiquetas, mat_le, mat_eb, output_dir: Path):
     plt.close(fig)
 
 
-# ---------------------------------------------------------------------------
-# 4. Programa principal
-# ---------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(
-        description="Fase 3 (2D): Matriz de distancias 4x4 (A0, A1, B0, B1)"
-    )
+    parser = argparse.ArgumentParser(description="Fase 3 (2D): Matriz 4x4 (A0, A1, B0, B1)")
     parser.add_argument(
         "--dai-repo",
         type=str,
         default=str(Path(__file__).resolve().parent / "dai_repo_2d"),
     )
+    parser.add_argument("--dai-pair", type=str, nargs=2, default=None)
     parser.add_argument(
-        "--dai-pair",
+        "--brain-perturbado",
         type=str,
-        nargs=2,
         default=None,
-        help="Dos muestras dentro de dai_repo_2d/Brains (ej: cos sin)",
+        help="ID en dai_repo_2d/Brains (ej: 100610) para comparar A original vs B con deformación angular suave controlada",
     )
-    parser.add_argument("--input-a", type=str, default=None, help="Archivo .npz del sujeto A")
-    parser.add_argument("--input-b", type=str, default=None, help="Archivo .npz del sujeto B")
+    parser.add_argument(
+        "--angulo-max",
+        type=float,
+        default=15.0,
+        help="Amplitud máxima en grados de la deformación suave para --brain-perturbado (default: 15.0)",
+    )
+    parser.add_argument("--input-a", type=str, default=None)
+    parser.add_argument("--input-b", type=str, default=None)
     parser.add_argument(
         "--output-dir",
         type=str,
@@ -238,35 +219,31 @@ def main():
     parser.add_argument("--lr", type=float, default=1e-2)
     args = parser.parse_args()
 
-    if not args.dai_pair and not (args.input_a and args.input_b):
-        parser.error("Indica --dai-pair A B (ej: cos sin) o --input-a y --input-b (.npz).")
+    if not args.dai_pair and not args.brain_perturbado and not (args.input_a and args.input_b):
+        parser.error("Indica --brain-perturbado 100610, --dai-pair A B, o --input-a y --input-b.")
 
     dai_repo = Path(args.dai_repo).resolve()
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    sys.path.insert(0, str(dai_repo / "Scripts"))
-    sys.path.insert(0, str(dai_repo / "Packages"))
-
     dist_mod = import_module("01_distancias")
     mod02 = import_module("02_entrenar_semillas")
-    from model import DenseED
-    from util import riemann, tensors
+    core_mod = import_module("dai_2d_core")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Dispositivo activo: {device}")
-    if device.type == "cuda":
-        if hasattr(torch, "set_default_device"):
-            torch.set_default_device("cuda")
-        else:
-            torch.set_default_tensor_type("torch.cuda.FloatTensor")
 
-    # 1. Cargamos A y B con la misma función
-    if args.dai_pair:
+    if args.brain_perturbado:
+        nombre_a = f"{args.brain_perturbado}_orig"
+        nombre_b = f"{args.brain_perturbado}_rot{args.angulo_max:g}deg"
+        vA, mA_t, mA, vB, mB_t, mB = cargar_desde_dai_perturbado(
+            dai_repo, args.brain_perturbado, args.angulo_max, device, core_mod
+        )
+    elif args.dai_pair:
         nombre_a, nombre_b = args.dai_pair
-        vA, mA_t, mA = cargar_desde_dai(dai_repo, nombre_a, device, mod02)
-        vB, mB_t, mB = cargar_desde_dai(dai_repo, nombre_b, device, mod02)
+        vA, mA_t, mA = cargar_desde_dai(dai_repo, nombre_a, device, core_mod)
+        vB, mB_t, mB = cargar_desde_dai(dai_repo, nombre_b, device, core_mod)
     else:
         nombre_a, nombre_b = Path(args.input_a).stem, Path(args.input_b).stem
         vA, mA_t, mA = cargar_desde_npz(Path(args.input_a), device)
@@ -282,7 +259,6 @@ def main():
     )
     assert M_comun.sum() > 0, "La intersección M = M_A ∩ M_B está vacía"
 
-    # 2. Entrenamos los 4 ajustes: A0, A1, B0, B1
     especificaciones = [
         ("A0", 0, vA, mA_t),
         ("A1", 1, vA, mA_t),
@@ -301,16 +277,13 @@ def main():
             epochs=args.epochs,
             lr=args.lr,
             output_dir=output_dir,
-            DenseED_cls=DenseED,
-            tensors_mod=tensors,
-            riemann_mod=riemann,
+            core_mod=core_mod,
             mod02=mod02,
             device=device,
         )
         campos[etq] = g_fin
         residuos[etq] = rel_fin
 
-    # 3. Calculamos TODAS las distancias sobre la máscara común M = M_A ∩ M_B
     n = len(etiquetas)
     mat_le = np.zeros((n, n), dtype=np.float64)
     mat_eb = np.zeros((n, n), dtype=np.float64)
@@ -338,14 +311,11 @@ def main():
                 }
             )
 
-    # Guardamos CSV
     with open(output_dir / "matriz_4x4.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["par", "tipo", "d_le_scale_free", "a_opt", "d_ebin_norm"])
         w.writeheader()
         w.writerows(filas)
 
-    # 4. Criterio de separación completa del Plan:
-    #    max(D(A0,A1), D(B0,B1)) < min(D(Ai, Bj))
     def evaluar_separacion(nombre_dist, M):
         intra = max(M[0, 1], M[2, 3])
         inter = min(M[0, 2], M[0, 3], M[1, 2], M[1, 3])

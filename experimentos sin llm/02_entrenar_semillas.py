@@ -3,34 +3,22 @@
 -----------------------
 Bloque 2 (Fase 1): Variabilidad por inicialización en el corte 2D HCP 100610.
 
-Entrena la red DenseED 2D oficial de Dai et al. (dai_repo_2d) varias veces sobre
-EXACTAMENTE el mismo campo de direcciones y la misma máscara, cambiando ÚNICAMENTE
-la semilla aleatoria de inicialización (por defecto: seed=0 -> A0, seed=1 -> A1).
-
-Pensado para ejecutarse en Google Colab (con GPU T4/L4/A100 cuando esté disponible,
-o en CPU como respaldo) guardando todo en Google Drive para no perder nada.
-
-Ejemplo de uso en Google Colab:
-    !pip install -q SimpleITK scikit-image lazy_import
-    !python3 02_entrenar_semillas.py \
-        --dai-repo "/content/drive/MyDrive/experimentos_sin_llm/dai_repo_2d" \
-        --output-dir "/content/drive/MyDrive/experimentos_sin_llm/outputs/fase1_100610" \
-        --seeds 0 1 \
-        --epochs 1001
+Entrena la red DenseED 2D oficial de Dai et al. (`dai_2d_core.py`, réplica exacta
+en PyTorch + NumPy puros de `aarentai/Metric-Cnn-2D-IPMI` sin dependencias de
+SimpleITK/scikit-image/lazy_import/numba) varias veces sobre EXACTAMENTE el mismo
+campo de direcciones y la misma máscara de 3.063 píxeles, cambiando ÚNICAMENTE la
+semilla aleatoria de inicialización (por defecto: seed=0 -> A0, seed=1 -> A1).
 """
 
 import argparse
 import csv
 import json
-import os
 import random
 import sys
 import time
+from importlib import import_module
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")  # backend sin pantalla (compatible con Colab y servidores)
-import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
@@ -39,10 +27,7 @@ import torch
 # 1. Reproducibilidad: fijar todas las semillas aleatorias
 # ---------------------------------------------------------------------------
 def fijar_semilla(seed: int) -> None:
-    """
-    Fija la semilla en Python, NumPy y PyTorch (CPU y GPU) para que la única
-    diferencia entre A0 y A1 sea el número `seed`.
-    """
+    """Fija la semilla en Python, NumPy y PyTorch (CPU y GPU)."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -52,77 +37,15 @@ def fijar_semilla(seed: int) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 1b. Carga de muestra 2D idéntica a dataset.py de Dai (compatible con skimage moderno)
+# 2. Residuo geodésico (idéntico a Dai et al.) + residuo de referencia I_2
 # ---------------------------------------------------------------------------
-def cargar_muestra_dai(dai_repo: Path, sample_name: str, device: torch.device):
-    """
-    Replica exactamente dai_repo_2d/Scripts/dataset.py (SimpleITK + erosión de
-    borde con filters.laplace), pasando un array de NumPy a skimage.filters.laplace
-    para evitar el AttributeError ('torch.dtype' has no attribute 'kind') en
-    versiones modernas de scikit-image.
-    """
-    import SimpleITK as sitk
-    from skimage import filters
-
-    vf_path = dai_repo / "Brains" / str(sample_name) / f"{sample_name}_vector_field.nhdr"
-    mk_path = dai_repo / "Brains" / str(sample_name) / f"{sample_name}_filt_mask.nhdr"
-
-    vf_np = sitk.GetArrayFromImage(sitk.ReadImage(str(vf_path)))  # (H, W, 2)
-    vector_field = torch.from_numpy(vf_np).permute(2, 0, 1).to(device).float() * 1000.0
-
-    mask_np = sitk.GetArrayFromImage(sitk.ReadImage(str(mk_path))).T.astype(np.float32)  # (H, W)
-    boundary = (filters.laplace(mask_np) > 0).astype(np.float32)
-    mask_clean = np.clip(mask_np - boundary, 0.0, 1.0)
-    mask_t = torch.from_numpy(mask_clean).to(device).float()
-    return vector_field, mask_t
-
-
-# ---------------------------------------------------------------------------
-# 2. Exponencial matricial 2D segura (CPU y GPU, sin NaN cuando q -> 0)
-# ---------------------------------------------------------------------------
-def matrix_exp_2d_safe(A: torch.Tensor) -> torch.Tensor:
-    """
-    Misma fórmula cerrada de Dai et al. (Scripts/pde.py) para exp(A) en 2x2:
-        exp(A) = exp(s) * [ (cosh(q) - s * sinh(q)/q) * I + (sinh(q)/q) * A ]
-    donde s = tr(A)/2 y q = sqrt(-det(A - s*I)).
-
-    Dos mejoras respecto a dai_repo_2d/Scripts/pde.py:
-      1. Usa `device=A.device` en lugar de 'cuda' fijo (funciona también en CPU).
-      2. Cuando q ≈ 0 (matriz cercana a s*I), usa el límite analítico sinh(q)/q -> 1
-         para evitar divisiones 0/0 (NaN).
-    """
-    I = torch.zeros_like(A)
-    I[..., 0, 0] = 1.0
-    I[..., 1, 1] = 1.0
-
-    s = 0.5 * (A[..., 0, 0] + A[..., 1, 1]).unsqueeze(-1).unsqueeze(-1)
-    # Para una matriz simétrica 2x2, -det(A - s*I) = ((a00-a11)/2)^2 + a01^2 >= 0
-    neg_det = torch.clamp(-torch.det(A - s * I), min=0.0)
-    q = torch.sqrt(neg_det).unsqueeze(-1).unsqueeze(-1)
-
-    # Evitamos 0/0 cuando q es muy pequeño: sinh(q)/q -> 1 + q^2/6
-    eps = 1e-6
-    q_safe = torch.where(q > eps, q, torch.ones_like(q))
-    sinhc = torch.where(q > eps, torch.sinh(q_safe) / q_safe, 1.0 + (q ** 2) / 6.0)
-
-    psd = torch.exp(s) * ((torch.cosh(q) - s * sinhc) * I + sinhc * A)
-    return psd
-
-
-# ---------------------------------------------------------------------------
-# 3. Residuo geodésico (idéntico a Dai et al.) + residuo de referencia I_2
-# ---------------------------------------------------------------------------
-def calcular_residuo_geodesico(metric_mat, vector_lin, mask, riemann_mod, criterion):
+def calcular_residuo_geodesico(metric_mat, vector_lin, mask, core_mod, criterion):
     """
     Calcula el residuo geodésico enmascarado y su MSELoss:
         r = nabla_v^g v - sigma * v,  con sigma = (v · nabla_v^g v) / (v · v)
-    Exactamente igual que en dai_repo_2d/Scripts/pde.py y el notebook HCP.
     """
-    nabla_vv = riemann_mod.covariant_derivative_2d(
-        vector_lin, metric_mat, mask, differential_accuracy=2
-    )
+    nabla_vv = core_mod.covariant_derivative_2d(vector_lin, metric_mat)
     v_norm_sq = vector_lin[0] * vector_lin[0] + vector_lin[1] * vector_lin[1]
-    # Evitamos 0/0 fuera de la máscara (en la máscara v es no nulo)
     v_norm_sq_safe = torch.where(v_norm_sq > 0, v_norm_sq, torch.ones_like(v_norm_sq))
     sigma = (vector_lin[0] * nabla_vv[0] + vector_lin[1] * nabla_vv[1]) / v_norm_sq_safe
 
@@ -130,31 +53,37 @@ def calcular_residuo_geodesico(metric_mat, vector_lin, mask, riemann_mod, criter
         (nabla_vv[0] - sigma * vector_lin[0], nabla_vv[1] - sigma * vector_lin[1]),
         dim=0,
     )
-    # Aplicamos la máscara a las dos componentes del residuo
     f_pred = pde_res * mask.unsqueeze(0).expand(2, -1, -1)
     f_true = torch.zeros_like(f_pred)
     return criterion(f_pred, f_true)
 
 
-def calcular_residuo_identidad(vector_lin, mask, riemann_mod, criterion):
-    """
-    Evalúa la pérdida geodésica para la métrica euclídea identidad g(x) = I_2.
-    Sirve como denominador para el 'residuo relativo' (adimensional y comparable).
-    """
+def calcular_residuo_identidad(vector_lin, mask, core_mod, criterion) -> float:
+    """Evalúa la pérdida geodésica para la métrica euclídea identidad g(x) = I_2."""
     H, W = mask.shape
     I_field = torch.zeros((H, W, 2, 2), dtype=vector_lin.dtype, device=vector_lin.device)
     I_field[..., 0, 0] = 1.0
     I_field[..., 1, 1] = 1.0
     with torch.no_grad():
-        loss_id = calcular_residuo_geodesico(
-            I_field, vector_lin, mask, riemann_mod, criterion
-        )
+        loss_id = calcular_residuo_geodesico(I_field, vector_lin, mask, core_mod, criterion)
     return float(loss_id.item())
 
 
 # ---------------------------------------------------------------------------
-# 4. Entrenamiento de una semilla con checkpoints y control determinista
+# 3. Entrenamiento de una semilla con checkpoints y control determinista
 # ---------------------------------------------------------------------------
+def recorte_centrado(u_raw: torch.Tensor, H: int, W: int) -> torch.Tensor:
+    """
+    Recorta la salida de DenseED al tamaño exacto (H, W):
+      - Para 145x174 (salida 148x176) toma [..., 1:146, 1:175], idéntico al notebook de Dai.
+      - Para 100x100 (salida 100x100) toma [..., 0:100, 0:100].
+    """
+    dh = u_raw.shape[-2] - H
+    dw = u_raw.shape[-1] - W
+    r0, c0 = dh // 2, dw // 2
+    return u_raw[..., r0 : r0 + H, c0 : c0 + W]
+
+
 def entrenar_una_semilla(
     seed: int,
     vector_lin: torch.Tensor,
@@ -164,22 +93,13 @@ def entrenar_una_semilla(
     checkpoint_steps: list,
     loss_identidad: float,
     output_dir: Path,
-    DenseED_cls,
-    tensors_mod,
-    riemann_mod,
+    core_mod,
     device: torch.device,
 ):
-    """
-    Entrena una instancia de DenseED 2D con la semilla `seed` y guarda:
-      - el historial de pérdidas (absoluta y relativa a I_2),
-      - los campos g y log(g) en cada paso de `checkpoint_steps`,
-      - el control de inferencia determinista al finalizar.
-    """
     print(f"\n================ Semilla {seed} (dispositivo: {device}) ================")
     fijar_semilla(seed)
 
-    # Arquitectura EXACTA del notebook MetricCnnTrainingInferenceHCP.ipynb de Dai et al.
-    model = DenseED_cls(
+    model = core_mod.DenseED(
         in_channels=2,
         out_channels=3,
         imsize=100,
@@ -206,17 +126,11 @@ def entrenar_una_semilla(
 
     t0 = time.time()
     for epoch in range(epochs):
-        # Forward: la red devuelve un poco más grande y Dai recorta [..., 1:H+1, 1:W+1]
-        u_pred = model(input_batch)[..., 1 : H + 1, 1 : W + 1].squeeze(0)  # (3, H, W)
-        s_pred = tensors_mod.lin2mat(u_pred)        # (H, W, 2, 2) = log(g)
-        metric_mat = matrix_exp_2d_safe(s_pred)     # (H, W, 2, 2) = g
+        u_pred = recorte_centrado(model(input_batch), H, W).squeeze(0)  # (3, H, W)
+        s_pred = core_mod.lin2mat_2d(u_pred)                            # (H, W, 2, 2) = log(g)
+        metric_mat = core_mod.matrix_exp_2d_safe(s_pred)                # (H, W, 2, 2) = g
 
-        loss = calcular_residuo_geodesico(
-            metric_mat, vector_lin, mask, riemann_mod, criterion
-        )
-
-        # Guardamos checkpoint ANTES del paso de optimización en epoch=0 (estado inicial)
-        # y en el resto de checkpoints después de evaluar la pérdida de ese paso.
+        loss = calcular_residuo_geodesico(metric_mat, vector_lin, mask, core_mod, criterion)
         rel_loss = float(loss.item()) / loss_identidad
         historial.append((seed, epoch, float(loss.item()), rel_loss))
 
@@ -234,19 +148,16 @@ def entrenar_una_semilla(
                 mse_loss=float(loss.item()),
                 rel_residual=rel_loss,
             )
-            elapsed = time.time() - t0
             print(
                 f"  [seed {seed}] step {epoch:5d}/{epochs-1} | "
-                f"MSE={loss.item():.3e} | rel={rel_loss:.3e} | {elapsed:.1f}s"
+                f"MSE={loss.item():.3e} | rel={rel_loss:.3e} | {time.time() - t0:.1f}s"
             )
 
-        # Backward y actualización de pesos
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
         scheduler.step(float(loss.item()))
 
-    # Guardamos pesos finales del modelo
     torch.save(
         {
             "seed": seed,
@@ -258,16 +169,11 @@ def entrenar_una_semilla(
         output_dir / f"modelo_seed{seed}.pt",
     )
 
-    # Control 1 del Plan: inferencia determinista repetida con pesos fijos
-    # Evaluamos dos veces seguidas en modo eval() y comprobamos diferencia == 0
+    # Control de inferencia determinista con pesos fijos
     model.eval()
     with torch.no_grad():
-        s1 = tensors_mod.lin2mat(
-            model(input_batch)[..., 1 : H + 1, 1 : W + 1].squeeze(0)
-        )
-        s2 = tensors_mod.lin2mat(
-            model(input_batch)[..., 1 : H + 1, 1 : W + 1].squeeze(0)
-        )
+        s1 = core_mod.lin2mat_2d(recorte_centrado(model(input_batch), H, W).squeeze(0))
+        s2 = core_mod.lin2mat_2d(recorte_centrado(model(input_batch), H, W).squeeze(0))
         max_diff_inf = float(torch.max(torch.abs(s1 - s2)).item())
     print(f"  [Control determinista seed {seed}] max |log g(1) - log g(2)| = {max_diff_inf:.2e}")
 
@@ -275,7 +181,7 @@ def entrenar_una_semilla(
 
 
 # ---------------------------------------------------------------------------
-# 5. Figuras de la Fase 1 (residuo, distancia vs pasos y mapa de discrepancia)
+# 4. Figuras de la Fase 1 (opcional si matplotlib está instalado)
 # ---------------------------------------------------------------------------
 def generar_figuras(
     historial_total,
@@ -287,10 +193,16 @@ def generar_figuras(
     output_dir: Path,
     log_spd_fn,
 ):
-    # --- Figura 1: Residuo relativo (izq) y Distancia A0 vs A1 (der) ---
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        print("  [Aviso] matplotlib no instalado en este entorno; omitiendo PNGs locales.")
+        return
+
     fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.2), dpi=160)
 
-    # Panel izquierdo: residuo relativo en escala logarítmica
     ax = axes[0]
     for s in seeds:
         ep = [r[1] for r in historial_total if r[0] == s]
@@ -302,7 +214,6 @@ def generar_figuras(
     ax.grid(True, alpha=0.3)
     ax.legend()
 
-    # Panel derecho: distancia entre el primer par (seed0 vs seed1) vs pasos
     ax = axes[1]
     if len(seeds) >= 2:
         s0, s1 = seeds[0], seeds[1]
@@ -323,7 +234,6 @@ def generar_figuras(
     fig.savefig(output_dir / "figura_fase1_curvas.png")
     plt.close(fig)
 
-    # --- Figura 2: Mapa espacial 2D de discrepancia local ||log g0 - log g1 - a*I||_F ---
     if len(seeds) >= 2 and last_step in campos_por_semilla[seeds[0]]:
         s0, s1 = seeds[0], seeds[1]
         g0, _ = campos_por_semilla[s0][last_step]
@@ -349,86 +259,52 @@ def generar_figuras(
 
 
 # ---------------------------------------------------------------------------
-# 6. Programa principal
+# 5. Programa principal
 # ---------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(
-        description="Fase 1 (2D): entrenamiento multi-semilla sobre HCP 100610"
-    )
+    parser = argparse.ArgumentParser(description="Fase 1 (2D): entrenamiento multi-semilla HCP 100610")
     parser.add_argument(
         "--dai-repo",
         type=str,
         default=str(Path(__file__).resolve().parent / "dai_repo_2d"),
-        help="Ruta a la carpeta dai_repo_2d clonada de GitHub",
     )
     parser.add_argument(
         "--output-dir",
         type=str,
         default=str(Path(__file__).resolve().parent / "outputs" / "fase1_100610"),
-        help="Carpeta donde guardar CSVs, campos .npz, pesos y figuras",
     )
-    parser.add_argument(
-        "--brain-id", type=str, default="100610", help="ID de muestra en dai_repo_2d/Brains"
-    )
-    parser.add_argument(
-        "--seeds", type=int, nargs="+", default=[0, 1], help="Lista de semillas (ej: 0 1)"
-    )
-    parser.add_argument(
-        "--epochs", type=int, default=1001, help="Número de actualizaciones (ej: 1001)"
-    )
-    parser.add_argument(
-        "--lr", type=float, default=1e-2, help="Learning rate de Adadelta (Dai usa 1e-2)"
-    )
+    parser.add_argument("--brain-id", type=str, default="100610")
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
+    parser.add_argument("--epochs", type=int, default=1001)
+    parser.add_argument("--lr", type=float, default=1e-2)
     args = parser.parse_args()
 
     dai_repo = Path(args.dai_repo).resolve()
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Añadimos los módulos de dai_repo_2d y nuestro 01_distancias.py al path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    sys.path.insert(0, str(dai_repo / "Scripts"))
-    sys.path.insert(0, str(dai_repo / "Packages"))
-
-    # Importamos nuestras funciones de distancia del Bloque 1
-    from importlib import import_module
     dist_mod = import_module("01_distancias")
-
-    # Importamos el modelo y los operadores riemannianos de Dai et al.
-    from model import DenseED
-    from util import riemann, tensors
+    core_mod = import_module("dai_2d_core")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Dispositivo activo: {device}")
     if device.type == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(0)}")
-        # Dai et al. llaman a torch.zeros(...) sin `device=` dentro de riemann.py
-        # y tensors.py, así que fijamos el dispositivo por defecto a CUDA igual
-        # que hace su notebook oficial.
-        if hasattr(torch, "set_default_device"):
-            torch.set_default_device("cuda")
-        else:
-            torch.set_default_tensor_type("torch.cuda.FloatTensor")
 
-    # Cargamos el corte 2D exactamente como en el notebook oficial de Dai
-    vector_lin, mask = cargar_muestra_dai(dai_repo, args.brain_id, device)
-
+    vector_lin, mask = core_mod.cargar_muestra_dai(dai_repo, args.brain_id, device)
     mask_np = mask.detach().cpu().numpy().astype(bool)
-    # Campo vectorial en forma (H, W, 2) para cociente_longitudes
     v_np = np.transpose(vector_lin.detach().cpu().numpy(), (1, 2, 0))
     print(f"Corte cargado: {args.brain_id} | rejilla={mask_np.shape} | píxeles válidos={mask_np.sum()}")
 
-    # Residuo de referencia para la métrica identidad I_2
     criterion = torch.nn.MSELoss()
-    loss_identidad = calcular_residuo_identidad(vector_lin, mask, riemann, criterion)
+    loss_identidad = calcular_residuo_identidad(vector_lin, mask, core_mod, criterion)
     print(f"Residuo MSE de referencia (métrica identidad I_2): {loss_identidad:.6e}")
 
-    # Pasos donde guardaremos checkpoints del campo g para trazar D(A0, A1) vs pasos
     base_ckpts = [0, 20, 50, 100, 250, 500, 750, 1000, 2000, 3000, 5000, 10000]
     checkpoint_steps = sorted({s for s in base_ckpts if s < args.epochs} | {args.epochs - 1})
     print(f"Checkpoints programados: {checkpoint_steps}")
 
-    # Entrenamos cada semilla
     historial_total = []
     campos_por_semilla = {}
     control_det = {}
@@ -443,22 +319,18 @@ def main():
             checkpoint_steps=checkpoint_steps,
             loss_identidad=loss_identidad,
             output_dir=output_dir,
-            DenseED_cls=DenseED,
-            tensors_mod=tensors,
-            riemann_mod=riemann,
+            core_mod=core_mod,
             device=device,
         )
         historial_total.extend(hist)
         campos_por_semilla[seed] = ckpts
         control_det[str(seed)] = max_diff
 
-    # Guardamos historial de residuos en CSV
     with open(output_dir / "historial_residuos.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["seed", "epoch", "mse_loss", "rel_residual"])
         w.writerows(historial_total)
 
-    # Calculamos distancias por pares en todos los checkpoints usando 01_distancias.py
     filas_distancias = []
     for step in checkpoint_steps:
         for idx_a in range(len(args.seeds)):
@@ -496,7 +368,6 @@ def main():
         w.writeheader()
         w.writerows(filas_distancias)
 
-    # Imprimimos resumen del último paso en pantalla
     last_step = args.epochs - 1
     print("\n================ RESUMEN FINAL (paso", last_step, ") ================")
     for r in filas_distancias:
@@ -508,7 +379,6 @@ def main():
                 f"cociente long. mediana={r['ratio_mediana']:.3f}, p90={r['ratio_p90']:.3f}"
             )
 
-    # Guardamos metadatos para trazabilidad
     resumen = {
         "brain_id": args.brain_id,
         "grid_shape": list(mask_np.shape),
@@ -525,7 +395,6 @@ def main():
     with open(output_dir / "resumen_experimento.json", "w") as f:
         json.dump(resumen, f, indent=2)
 
-    # Generamos las figuras
     generar_figuras(
         historial_total=historial_total,
         filas_distancias=filas_distancias,
