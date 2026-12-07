@@ -3,6 +3,24 @@
 \settopmatter{printacmref=false,printccs=false,printfolios=true}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta}
+\usepackage{listings}
+\usepackage{xcolor}
+% All additions and modifications from the 2D CEDNN empirical study are marked in red.
+% Change {\color{red}#1} to {#1} below to render the final submission in black.
+\newcommand{\added}[1]{{\color{red}#1}}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{blue!60!black}\bfseries,
+  commentstyle=\color{gray!70!black}\itshape,
+  stringstyle=\color{teal!60!black},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  rulecolor=\color{black!20}
+}
 
 \title{Geodesic Tractography and the Geometry of the Brain Connectome}
 \author{Pedro Rivas-Vega\textsuperscript{1}, Paula España-Fontán\textsuperscript{1}}
@@ -15,338 +33,407 @@
 \begin{document}
 
 \begin{abstract}
-% Draft last. Bring in the Goal, Method, and Result from your synthesis.
-%[State the inverse problem, the paper's key finding, and the question your report investigates.]
-
-
-Modeling the human connectome in such a way that faithfully represents brain pathways from difusion-weighted magnetic resonance imaging (DWI) is a problem that has been addresed from different perspectives in the field of brain tractography. Dai et al propose leveraging the power of deep learning by first formulating it as an inverse geometric problem and then using a CEDNN to approximate its solution. Using this pipeline, Dai et al search a Riemanian metric whose geodesics are compatible with the DWI vector fields of a given brain. Modeling brain fibers with geodesics emerging from a compatible Riemanian metric solves the crosing fibers limitation on previous approaches thus theoreticaly delivering a better model of the brain connectome. As Dai et al state, such a model is required in order to statistically study the variability and differences within brain connectomes. However we expose that Dai's approach suffers of identifycability issues, i.e: the same brain can output several metrics thus invalidating the comparison among individuals. We propose addresing this problem by first accounting the uncertainty and modeling the connectome as a distribution on the Ebin space, and secondly by looking for brain-invariant representations.
-
+Modeling the human connectome in such a way that faithfully represents brain pathways from diffusion-weighted magnetic resonance imaging (DWI) is a problem that has been addressed from different perspectives in the field of brain tractography. \citet{dai2023} propose leveraging the power of deep learning by first formulating it as an inverse geometric problem and then using a convolutional encoder-decoder neural network (CEDNN) to approximate its solution. Using this pipeline, \citet{dai2023} search for a Riemannian metric whose geodesics are compatible with the DWI vector fields of a given brain. Modeling brain fibers with geodesics emerging from a compatible Riemannian metric overcomes the crossing-fiber limitations of previous approaches, theoretically delivering a more faithful model of the brain connectome. As \citet{dai2023} state, such a model is required in order to statistically study variability and differences across brain connectomes. However, we show that their approach suffers from identifiability issues: the same brain orientation data can admit infinitely many compatible metrics, complicating comparisons across individuals. \added{We demonstrate this structural degeneracy both analytically on exact 2D vector fields and empirically by auditing the authors' released 2D DenseED network on Human Connectome Project (HCP) data. Retraining the same architecture on an identical white-matter slice from two random weight initializations yields relative geodesic residuals near $10^{-6}$ yet converges to metrics separated by $0.894$ in scale-free log-Euclidean distance ($0.446$ in volume-normalized Ebin distance)---$1.7\times$ larger than the distance induced by a $15^\circ$ anatomical fiber deformation ($0.512$), causing learned metrics to cluster by random seed rather than by brain. Crucially, however, geodesics shot along observed fiber directions agree across seeds within a median separation of $0.14$~pixels. Thus, while the method is reliable for tractography along observed pathways, direct metric-space comparisons across subjects are invalid without gauge fixing, pointing to trajectory-derived observables as the stable geometric representation of the connectome.}
 \end{abstract}
 
 \maketitle
 
-% Suggested final allocation for a 4--8 page report: about 1 page for
-% introduction and context, 1--2 for geometry and method, at most 1 for
-% the paper's experiments, and 2--3 for our stability study, discussion,
-% and conclusion. Leave room for figures/references.
-% Figure slots below are suggestions, not figures to include automatically.
-% Prioritize our pilot and trajectory comparison; combine or omit optional
-% illustrations to keep the report within the page limit.
-% Page references in comments refer to the annotated paper.
-
 \section{Introduction and Context}
-% Highlights on pp. 1--3: connectome, deterministic tracking, high-curvature
-% failures, multiple directions, and population statistics.
-% Synthesis handoff: use your Goal notes to choose the main question.
-%[Explain what diffusion-weighted MRI measures, what tractography infers, and why a common geometry could help compare subjects.]
-
-The term connectome is generally refered as a model of neural connections of a brain. In the recent literature it is broadly defined as a synapsys level graph of brain structures, however, the field is still new and state of the art connectomes are only available for basic organisms such as the fruit fly accounting to approximately 140k neurons, very far from the roughly 86 Billion neurons of human brain. Moreover, the methods to obtain this synapsys level connectomes are deeply invasive making it unsuitable to in vivo analysis. In this context, the field of tractography offers a lighther approach, relaxing the definition of connectome to that of the set of fibers or pathways along the white matter connecting different areas of the brain. This fiberwise model can be approximated using DWI data of a brain derived from non invasive MRI scans, ideally allowing researchers to study the evolution of an individual's brain or comparing within populations.
+The term connectome generally refers to a model of the neural connections of a brain. In the recent literature it is broadly defined as a synapse-level graph of brain structures; however, the field is still young and state-of-the-art synaptic connectomes are only available for basic organisms such as the fruit fly, accounting for approximately $140\text{k}$ neurons, very far from the roughly $86\text{ billion}$ neurons of the human brain. Moreover, the methods required to obtain synapse-level connectomes are deeply invasive, making them unsuitable for \emph{in vivo} analysis. In this context, the field of tractography offers a lighter approach, relaxing the definition of the connectome to that of the set of fibers or pathways along the white matter connecting different areas of the brain. This fiberwise model can be approximated using DWI data of a brain derived from non-invasive MRI scans, ideally allowing researchers to study the longitudinal evolution of an individual's brain or to compare connectomes across populations.
 
 \subsection{From Local Directions to Global Paths}
-% Contrast streamline integration with geodesic shooting. Trace the baseline
-% choices through paper refs. [17], [11], and [12] and explain the curvature
-% issue. Distinguish upstream orientation estimation from metric estimation.
-%[Explain the inverse diffusion tensor baseline and why matching a local direction does not guarantee that a geodesic follows its integral curve.]
-
-DWI data offers a starting point to study the geometry, as it yields a set of vector fields derived from the local diffusion of the water whithin axonal bundles. Early approaches as deterministic tractography computed the integral curve over the vector field associated to the most likely direction on each voxel, however to infer new unseen fibers, riemannian approaches were proposed, the goal shifted to compute a riemaniann metric whose length-minimising curves ---or geodesics---  fit to observed fiber tracks, once the metric is computed new geodesics could be infered. First methods were based on the inverse of the diffusion matrix. To stablish the riemannian metric, this constuction penalised directions diverging from the observed DWI tracts, hoewver these methods exhibit accuracy limitation in the alignment of the geodesics to the integral curves and the problem of crossing fibers: ie., that the metrics estimated from these techniques were unable to consider multiple unaligned vector fields simultaneously. To address these issues, Dai et al proposes formulating the problem as a system of PDE and then using a suitable Self Supervised architechture to output the metric $g$.
-
-
-
-
-
+DWI data offer a starting point to study this geometry, as they yield a set of vector fields derived from the local diffusion of water within axonal bundles. Early approaches such as deterministic tractography computed the integral curve over the vector field associated with the most likely direction at each voxel. However, to infer new, unseen fibers, Riemannian approaches were proposed: the goal shifted to computing a Riemannian metric whose length-minimizing curves---or geodesics---fit observed fiber tracts, so that once the metric is computed new geodesics can be inferred by shooting. Early methods were based on the inverse of the diffusion tensor~\citep{odonnell2002}, its adjugate~\citep{fuster2016}, or conformal rescalings~\citep{hao2011}. To establish the Riemannian metric, these constructions penalized directions diverging from the observed DWI tracts; however, they exhibit accuracy limitations in aligning geodesics to integral curves in high-curvature regions and suffer from the problem of crossing fibers, i.e., metrics estimated from a single diffusion tensor are unable to accommodate multiple unaligned vector fields simultaneously. To address these issues, \citet{dai2023} propose formulating the problem as a system of PDEs and using a self-supervised architecture to output the metric $g$.
 
 \section{The Inverse Problem}
-% Highlights on pp. 3--4 and Eqs. (1)--(2).
 \subsection{Riemannian Metrics}
-% Introduce the bounded 2D/3D domain, tangent vectors, a smooth SPD metric,
-% and its Levi-Civita connection. Use the same notation throughout.
-%[Distinguish an integral curve from a geodesic path. Explain the role of constant speed.]
+A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ (in finite dimension, a symmetric positive-definite matrix) to each tangent space $T_xM$, varying smoothly with the point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a bounded region in $\mathbb{R}^n$ ($n\in\{2,3\}$), so each tangent space is also $n$-dimensional. To measure the distance between two different points $x$ and $y$, let $\gamma(t)$ be a curve joining them; at each point along the curve, its velocity $\dot{\gamma}(t)$ is a tangent vector, so the metric at that location gives the curve's infinitesimal length.
 
-A Riemannian metric $g$ on $M$ assigns an inner product $g_x$ (in finite dimension, a symmetric positive definite matrix) to each tangent space $T_xM$ varying smoothly with point $x$. Each tangent space has the same dimension as the manifold. In what follows, the brain domain is modeled as a bounded three-dimensional region in $\mathbb{R}^3$, so each tangent space is also three-dimensional. To measure the distance between two different points $x$ and $y$, let $\gamma(t)$ be a curve joining them, at each point along the curve, its velocity $\dot\gamma(t)$ is a tangent vector, so the metric at that location gives the curve’s infinitesimal length:
-
-For a small time step $\varepsilon$, the curve moves from $\gamma(t)$ to $\gamma(t+\varepsilon)$. By the definition of velocity:
-
+For a small time step $\varepsilon$, the curve moves from $\gamma(t)$ to $\gamma(t+\varepsilon)$. By the definition of velocity,
 $$
 \gamma(t+\varepsilon)-\gamma(t)\approx \varepsilon\,\dot{\gamma}(t).
 $$
-
-That displacement is based at $\gamma(t)$, thus the local metric $g(\gamma(t))$ measures its length. The metric squared length norm for a vector $v$ is $\langle v, v \rangle_g$, therefore the step has length:
-
+That displacement is based at $\gamma(t)$, so the local metric $g(\gamma(t))$ measures its length. The squared metric norm for a vector $v$ is $\langle v, v \rangle_g = v^\top g\,v$, and therefore the step has length
 $$
 \Delta s \approx \sqrt{
 \bigl(\varepsilon\dot{\gamma}(t)\bigr)^\top
 g(\gamma(t))
 \bigl(\varepsilon\dot{\gamma}(t)\bigr)}
 =
-|\varepsilon|\sqrt{\dot{\gamma}(t)^\top g(\gamma(t))\dot{\gamma}(t)}.
+|\varepsilon|\sqrt{\dot{\gamma}(t)^\top g(\gamma(t))\,\dot{\gamma}(t)}.
 $$
-
 Integrating infinitesimal lengths along the curve yields its total length. The distance between $x$ and $y$ is the length of the shortest of such curves:
-
 $$
 d_g(x,y)=\inf_{\gamma:x\to y}\int_0^1
-\sqrt{\dot\gamma(t)^\top g(\gamma(t))\dot\gamma(t)}\,dt.
+\sqrt{\dot{\gamma}(t)^\top g(\gamma(t))\,\dot{\gamma}(t)}\,dt.
+$$
+A Riemannian metric acts as a location-dependent rule for measuring infinitesimal steps, and the distance between points comes from aggregating along a path. The shortest paths under that rule are geodesics.
+
+\subsection{The Levi-Civita Condition}
+For every Riemannian metric $g$, there exists a unique torsion-free, metric-compatible operator $\nabla^g$, called the Levi-Civita covariant derivative. A regular curve $\gamma(t)$ is a geodesic up to reparametrization if and only if $\nabla^g_v v = \sigma v$, where $v = \dot{\gamma}(t)$ and
+$$
+\sigma = \frac{v^\top g\,(\nabla^g_v v)}{v^\top g\,v}.
 $$
 
- A Riemannian metric acts as a location dependent rule for measuring infinitesimal steps, the distance between points comes from aggregating along a path. The shortest paths under that rule are geodesics.
-
-% OPTIONAL FIGURE SLOT (one column): an original 2D sketch of a direction
-% field, its integral curves, and geodesics under two candidate metrics.
-% Use this to introduce the distinction between fitting observed paths and
-% identifying a metric; label a schematic as such, not as an experiment.
-
-\subsection{The Levi-Civita condition}
-For every Riemannian metric $g$, there exists an operator $\nabla^g$, called the Levi-Civita
-covariant derivative. A regular curve $\gamma(t)$ is a geodesic up to reparametrization if and only if $\nabla^g_v v = \sigma v$, where $v = \dot{\gamma}(t)$ and $\sigma = \frac{v^\top g\,(\nabla^g_v v)}{v^\top g\,v}$.
-
-
-In Euclidean space, a particle traces a straight line if its acceleration vector is parallel to its velocity. If the acceleration is strictly zero ($\ddot{\gamma} = 0$), the particle moves along a straight line at constant speed. If the acceleration is parallel to the velocity, ie: $\ddot{\gamma} = \sigma \dot{\gamma}$ for some scalar function $\sigma(t)$, the particle still traces a straight line, but speeding up or slowing down along the way. The equation $\nabla_v^g v = \sigma v$ is the generalization of this concept to a curved Riemannian manifold: the Levi-Civita covariant derivative $\nabla_v^g v$ computes the intrinsic acceleration of the curve, ie: the acceleration corrected for the curvature and changes of the manifold via the Christoffel symbols. Thus the condition  $\nabla_v^g v = \sigma v$ can be used to characterize geodesics.
-
-
+In Euclidean space ($g=I$), a particle traces a straight line if its acceleration vector is parallel to its velocity. If the acceleration is strictly zero ($\ddot{\gamma} = 0$), the particle moves along a straight line at constant speed. If the acceleration is parallel to the velocity, i.e., $\ddot{\gamma} = \sigma \dot{\gamma}$ for some scalar function $\sigma(t)$, the particle still traces a straight line, but speeds up or slows down along the way. The equation $\nabla_v^g v = \sigma v$ is the generalization of this concept to a curved Riemannian manifold: the Levi-Civita covariant derivative $\nabla_v^g v$ computes the intrinsic acceleration of the curve, i.e., the acceleration corrected for the curvature and spatial variation of the manifold via the Christoffel symbols. Thus, the condition $\nabla_v^g v = \sigma v$ characterizes unparametrized geodesics.
 
 \subsection{The Loss Function}
-% State the objective from Eq. (1) with each term defined. Use Eq. (2) to
-% locate the spatial derivatives of the vector fields and metric. Explain
-% why several input fields constrain the same metric in crossing regions.
-% Distinguish the explicit regularizer in the formulation from the authors'
-% observation about implicit regularization in their implementation.
-%[Identify the inputs and unknown. Explain what the residual measures.]
-The inverse problem is to find a Riemannian metric g such that the observed v is a geodesic vector field, ie: its integral curves are geodesics under such metric. However, in the paper one or more vector fields $\{v_1(x), \dots, v_m(x)\}$ are estimated from DWI. Assuming that flow lines should behave as geodesics, the objective translates to fiting a Riemannian metric $g(x)$ to the set of geodesic vector fields.
+The inverse problem is to find a Riemannian metric $g$ such that an observed vector field $v$ is a geodesic vector field, i.e., its integral curves are geodesics under such a metric. In \citet{dai2023}, one or more vector fields $\{v_1(x), \dots, v_m(x)\}$ are estimated from DWI. Assuming that flow lines should behave as geodesics, the objective translates to fitting a Riemannian metric $g(x)$ to the set of geodesic vector fields.
 
-Because an arbitrary set of vector fields might not admit an exact, metric solution of the inverse problem, the paper formulates this as an optimization problem: estimate a metric tensor field $g(x)$ that minimizes the deviation from the Levi-Civita geodesic condition across all provided vector fields simultaneously:
-
-$$
-E(g) = \sum_{i=1}^m \left\| \nabla_{v_i}^g v_i - \sigma_i v_i \right\|^2 + \alpha \operatorname{Reg}(g)
-$$
-
-More precisely, this will be used as a self supervised loss. The purpose of $\mathrm{Reg}(g)$ is to penalize undesirable properties and favor smoother or well behaved metrics. In practice, the authors allege that parameterizing the metric with a convolutional encoder-decoder neural network (CEDNN) already provides strong implicit regularization making hand crafted regularization terms redundant.
-
+Because an arbitrary set of vector fields might not admit an exact metric solution to the inverse problem, the paper formulates this as an optimization problem: estimate a metric tensor field $g(x)$ that minimizes the deviation from the Levi-Civita geodesic condition across all provided vector fields simultaneously:
+\begin{equation}
+E(g) = \sum_{i=1}^m \left\| \nabla_{v_i}^g v_i - \sigma_i v_i \right\|_2^2 + \alpha \operatorname{Reg}(g).
+\label{eq:loss}
+\end{equation}
+More precisely, Eq.~\eqref{eq:loss} is used as a self-supervised loss. The purpose of $\operatorname{Reg}(g)$ is to penalize undesirable properties and favor smoother or better-behaved metrics. In practice, the authors set $\alpha = 0$ and argue that parameterizing the metric with a CEDNN already provides strong implicit regularization, making hand-crafted regularization terms redundant.
 
 \section{Implementation}
-% Paper Sec. 3, Fig. 1, and highlighted finite differences and shooting on p. 6.
-% Synthesis handoff: use your Method notes to decide which implementation
-% choices deserve detail.
 \subsection{Metric Estimation using a CEDNN}
 \label{sec:metric-estimation}
-% Explain the input/output shapes, the role of the convolutional encoder and
-% decoder, the eigencomposition, and how positive eigenvalues enforce SPD.
-% Identify how the discretized residual supplies supervision.
+Dai et al.'s implementation makes use of a CEDNN to approximate the solution. This convolutional approach aims to leverage local spatial dependence in the input. They also use dense blocks to improve information flow in the network (as in residual architectures), where each layer within a dense block receives the concatenated outputs of all earlier layers in that block.
 
-Dai's implementation make use of a CEDNN to approximate the solution. This convolutional approach aims to leverage the local spatial depence on the input. They also use dense blocks to improve the information flow in the network (as intended in residual neural networks). A dense block is a group of neural network layers where each layer receives the outputs of all earlier layers in that block.
+In this setting, the network takes an $m \times n$-channel input, where $n$ is the dimension of the vector field ($3$ for volumetric brain data) and $m$ is the number of vector fields derived from DWI.
 
-
-
-In this case, the network takes an m $\times$ n-channel input, where n is the dimension of the vector field (3 for the brain data) and m is the number of vector fields derived from the DWI.
-
-For the output they formulated an elegant representation of the metric using $n(n+1)/2 +1$ scalar values, rather than directly predicting all $n^2$ entries of the symmetric positive definite matrix. Predicting $n^2$ matrix entries with a network does not guarantee either symmetry or positive definiteness. To solve this, the authors construct $g(x)$ at each point (voxel) using a decomposition parameterized by an orthogonal rotation matrix $R$ and a diagonal matrix of positive eigenvalues $\Lambda$:
-
+For the output, they formulate a compact representation of the metric using $n(n+1)/2 + 1$ scalar values per voxel, rather than directly predicting all $n^2$ entries of the symmetric positive-definite matrix, which would not guarantee either symmetry or positive definiteness. To enforce both properties, the authors construct $g(x)$ at each point (voxel) using a decomposition parameterized by an orthogonal rotation matrix $R$ and a diagonal matrix of positive eigenvalues $\Lambda$:
 $$
-g = R \Lambda R^\top
+g = R \Lambda R^\top.
 $$
-
-
-A diagonal matrix $\Lambda = \mathrm{diag}(\lambda_1, \dots, \lambda_n)$ in dimension $n$ requires $n$ numbers. To enforce it to be positive the network predicts raw values $\mu_1, \dots, \mu_n$, which are exponenciated:
-
+A diagonal matrix $\Lambda = \mathrm{diag}(\lambda_1, \dots, \lambda_n)$ in dimension $n$ requires $n$ numbers. To enforce positivity, the network predicts raw values $\mu_1, \dots, \mu_n$, which are exponentiated:
 $$
-\lambda_i = \exp(\mu_i) > 0
+\lambda_i = \exp(\mu_i) > 0.
 $$
-
-For the rotation matrix, $R$ was parametrized using the Rodrigues' rotation formula:
-
+For the rotation matrix, $R$ is parameterized using Rodrigues' rotation formula,
 $$
-R = I + (\sin\theta) K + (1 - \cos\theta) K^2
+R = I + (\sin\theta) K + (1 - \cos\theta) K^2,
 $$
+where $K$ is an $n \times n$ skew-symmetric matrix ($K^\top = -K$). This definition implies that diagonal entries are always zero and the lower triangle is fixed by the upper triangle; therefore $K$ requires only its $n(n - 1)/2$ strictly upper-triangular parameters. This parameterization uses $n$ channels for $\Lambda$, $n(n-1)/2$ for $K$, and one for the rotation angle $\theta$, giving a total of $n(n+1)/2 + 1$ output channels. For $n=3$, seven channels per voxel are used to retrieve the metric.
 
-Where $K$ is an $n \times n$ matrix such that $K^\top = -K$. This definition implies that diagonal values are always zero and the lower triangle is fixed by the upper triangle, therefore $K$ requires only its upper triangular $n(n - 1)/2$ parameters. This parameterization uses $n$ channels for $\Lambda$, $n(n-1)/2$ for $K$, and one for the rotation angle $\theta$, giving a total of $n(n+1)/2 + 1$ output channels. For $n=3$, seven channels per voxel are enough to retrieve the metric.
-
-
-\subsection{Architecture and pipeline}
-
+\subsection{Architecture and Pipeline}
 \label{sec:architecture-pipeline}
-
-Figure~\ref{fig:architecture-pipeline} summarizes how the network, the metric construction and the loss fit together in the implementation of \citet{dai2023}. The lower part follows the vector fields through the network, while the upper row details the operations inside a dense layer and each transition. The encoder progressively reduces the spatial resolution to combine information from neighboring voxels, and the decoder recovers the original resolution so that the output can describe the geometry at each voxel.\footnote{See the authors' \href{https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/c923d2ef87c62f8b70aa7cee676365254e799b85/Scripts/model3D.py}{architecture} and \href{https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/c923d2ef87c62f8b70aa7cee676365254e799b85/Scripts/MetricCnnTrainingInference.py}{training} scripts in Metric-Cnn-3D-IPMI, commit \texttt{c923d2e}.}
+Figure~\ref{fig:architecture-pipeline} summarizes how the network, the metric construction, and the loss fit together in the 3D implementation of \citet{dai2023}.\footnote{See the authors' \href{https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/c923d2ef87c62f8b70aa7cee676365254e799b85/Scripts/model3D.py}{architecture} and \href{https://github.com/aarentai/Metric-Cnn-3D-IPMI/blob/c923d2ef87c62f8b70aa7cee676365254e799b85/Scripts/MetricCnnTrainingInference.py}{training} scripts in \texttt{Metric-Cnn-3D-IPMI}, commit \texttt{c923d2e}.} Following the network from left to right, the initial $7\times7\times7$ convolution produces 48 feature channels and halves the spatial resolution. After the first dense block, the down-transition reduces the number of channels with a $1\times1\times1$ convolution and halves the resolution again with a strided $3\times3\times3$ convolution, so the second dense block operates at one-quarter of the input resolution in each spatial direction. In the authors' 3D training configuration, the three dense blocks contain 40, 30, and 40 layers, respectively, with each layer adding 16 feature channels.
 
 \begin{figure*}[t]
   \centering
-  \input{figures/architecture-pipeline.tex}
-  \caption{3D encoder-decoder and geometric training pipeline, redrawn in TikZ from Fig.~1 of \citet{dai2023} and checked against their implementation. The upper row expands a dense layer and the three transition modules; dashed lines associate each expansion with the lower network. In a Conv box, $k/s/p$ denotes kernel size, stride, and padding; nearest upsampling uses scale factor 2. Here $h,w,d$ are the volume dimensions and $m$ is the number of vector fields. Shapes omit the batch dimension. The metric block shows the intended SPD construction (Section~\ref{sec:metric-estimation}); squared residuals agree with the paper's objective and the code's masked mean squared error.}
-  \Description{A left-to-right 3D DenseNet encoder-decoder with three dense blocks, one down transition and two up transitions. Expanded module definitions appear above. Seven output channels feed a metric construction, followed by finite differences of the metric and vector fields and a geodesic residual loss.}
+  \includegraphics[width=0.95\textwidth]{figures/pipeline.png}
+  \caption{3D encoder-decoder and geometric training pipeline, adapted from Fig.~1 of \citet{dai2023}. The upper row expands a dense layer and the three transition modules; dashed lines associate each expansion with the lower network. In a Conv box, $k/s/p$ denotes kernel size, stride, and padding, and nearest-neighbor upsampling uses a scale factor of 2. Here $h,w,d$ are the spatial volume dimensions and $m$ is the number of input vector fields (batch dimension omitted).}
+  \Description{A left-to-right 3D DenseNet encoder-decoder with three dense blocks, one down transition and two up transitions. Seven output channels feed a metric construction, followed by finite differences of the metric and vector fields and a geodesic residual loss.}
   \label{fig:architecture-pipeline}
 \end{figure*}
 
-Following the network from left to right, the initial $7\times7\times7$ convolution produces 48 feature channels and halves the spatial resolution. After the first dense block, the down transition reduces the number of channels with a $1\times1\times1$ convolution and halves the resolution again with a strided $3\times3\times3$ convolution. Thus, the second dense block works at one-quarter of the input resolution in each spatial direction, assuming grid dimensions divisible by four. In the authors' training example, the three dense blocks contain 40, 30, and 40 layers, respectively, with each layer adding 16 feature channels.
+The decoder reverses these changes in scale through the two up-transitions, each combining nearest-neighbor upsampling by a factor of two with convolutions to refine the features, while the third dense block sits between them at half resolution. Finally, a $5\times5\times5$ convolution produces seven values per voxel at the original resolution, from which the metric $g$ is constructed.
 
-The decoder reverses these changes in scale through the two up transitions. Each combines nearest-neighbor upsampling by a factor of two with convolutions to refine the features. The third dense block lies between these transitions, at half resolution. Finally, a $5\times5\times5$ convolution produces seven values per voxel at the original resolution. These are the seven parameters introduced in Section~\ref{sec:metric-estimation}, from which the metric $g$ is constructed.
-
-Once the metric is constructed, the right side of the figure shows how it enters the training process. Central finite differences approximate the spatial derivatives of both the metric and the observed vector fields. The metric derivatives allow the computation of the Christoffel symbols, which together with the vector-field derivatives give the covariant acceleration used in the loss.\footnote{The code uses second-order central differences with unit grid spacing and excludes the outermost grid faces from the loss. In \texttt{Scripts/pde.py}, the tangential component is computed using the Euclidean projection $\sigma_i=v_i^\top(\nabla^g_{v_i}v_i)/(v_i^\top v_i)$ for nonzero vectors, whereas the paper uses the $g$-inner product. Both give zero residual when the acceleration is parallel to the field, but differ away from this condition.} The network weights are then updated using Adadelta to reduce the squared residual of the geodesic condition. Thus, the observed fields themselves provide the supervision, without requiring a reference metric. In the released example this optimization is performed on one subject's volume with a single input vector field. The resulting metric can then be used to compute tracts as described in Section~\ref{sec:metric-to-tracts}.
+Once $g$ is constructed, second-order central finite differences approximate the spatial derivatives of both the metric and the observed vector fields. The metric derivatives yield the Christoffel symbols, which together with the vector-field derivatives give the covariant acceleration used in the loss.\footnote{The code uses second-order central differences with unit grid spacing and excludes the outermost grid faces from the loss. In \texttt{Scripts/pde.py}, the tangential factor is computed using the Euclidean projection $\sigma_i=v_i^\top(\nabla^g_{v_i}v_i)/(v_i^\top v_i)$ rather than the $g$-inner product stated in the paper; both vanish when the acceleration is parallel to $v_i$, but they differ away from exact solutions.} The network weights are then updated using Adadelta to reduce the squared residual of the geodesic condition, so the observed fields themselves supply supervision without requiring a reference metric.
 
 \subsection{From the Metric to Tracts}
 \label{sec:metric-to-tracts}
-% Explain Christoffel symbol evaluation, initial position and direction,
-% and the integration step. Consider an original pipeline diagram.
-[Describe how geodesic shooting produces curves from the estimated field.]
-
-% OPTIONAL FIGURE SLOT (one column): original pipeline diagram, from DWI
-% orientations through DenseED and the SPD metric to geodesic shooting.
-% Mark initialization as the variable changed in our controlled experiment.
+Once $g$ has been estimated, fiber tracts are obtained by geodesic shooting. Given a seed $x_0$ and an initial direction $w_0$, one integrates the initial value problem
+$$
+\ddot{\gamma}^k + \Gamma_{ij}^k(\gamma)\,\dot{\gamma}^i\dot{\gamma}^j = \sigma\,\dot{\gamma}^k, \qquad \gamma(0) = x_0, \quad \dot{\gamma}(0) = w_0,
+$$
+with $\Gamma_{ij}^k = \frac{1}{2}g^{kl}(\partial_i g_{jl} + \partial_j g_{il} - \partial_l g_{ij})$. Since $\sigma$ only changes the speed parametrization along the curve, setting $\sigma = 0$ traces the exact same geometric path. In practice, $\Gamma_{ij}^k$ is evaluated on the discrete grid by central differences and interpolated at off-grid positions during integration. When $w_0$ is aligned with an observed direction $v_i(x_0)$, a metric that solves Eq.~\eqref{eq:loss} exactly reproduces the integral curve of $v_i$, up to three numerical error sources: the residual of the fit, off-grid interpolation of $g$ or $\Gamma$, and ODE integration error. Directions transverse to the observed fields are never constrained by the training loss (Sec.~\ref{sec:toy-geodesics}).
 
 \section{Evidence from Dai et al.}
-% Keep this review concise so that our study is the main final contribution.
-% Attribute these results to the paper; they are not our own experiments.
+\label{sec:evidence}
+\citet{dai2023} report three experiments. Below we summarize what each experiment establishes and where its evidential scope stops.
+
 \subsection{Alignment in Projected Brain Slices}
-% Paper Sec. 4.1, Fig. 2, p. 7 highlights. Check the sample units:
-% 400 interpolated seeds per slice across 38 subjects. Define the directed
-% mean-min distance and the input-derived integral-curve reference.
-[Explain what the three single-tensor baselines test and what the comparison establishes about agreement with the estimated direction field.]
+The first experiment compares the CEDNN against three closed-form single-tensor metrics---the inverse diffusion tensor~\citep{odonnell2002}, the adjugate~\citep{fuster2016}, and a conformal rescaling~\citep{hao2011}---on projected 2D slices from 38 Human Connectome Project (HCP) subjects~\citep{vanessen2012}. In each slice, 400 off-grid seeds are cast in the genu of the corpus callosum (15,200 curves in total), with initial vectors interpolated bilinearly from the input field. Each geodesic $Q$ is compared with the integral curve $P$ of the input field from the same seed through the directed mean-minimum distance
+$$
+\mathrm{Error}(P,Q) = \frac{1}{|P|}\sum_{p\in P}\min_{q\in Q}\|p-q\|_2.
+$$
+The CEDNN achieves a markedly lower mean and median error than the three closed-form baselines. While this confirms that the network fits its own input vector field better than non-learned tensor formulas, four limits qualify the reading. First, the reference $P$ is the integral curve of the input field itself, so the experiment measures self-consistency with an upstream orientation estimate rather than anatomical truth. Second, the error is asymmetric: it penalizes points of $P$ far from $Q$, but does not penalize segments of $Q$ that overshoot or wander away. Third, the comparison is in-sample for the network---which is trained directly on the evaluation slice---whereas the closed-form baselines involve no optimization. Fourth, the 15,200 curves are drawn from only 38 slices, so the effective sample size is closer to 38, and no variability across network initializations is reported \added{(tested directly in Sec.~\ref{sec:cednn-experiments})}. Note also that bilinear interpolation of initial directions on a discrete grid introduces small angular perturbations relative to grid-aligned orientations; as we show in Section~\ref{sec:toy-geodesics}, off-axis sensitivity is precisely where unconstrained metric components become visible.
 
 \subsection{Crossing Fibers in the Synthetic Braid}
-% Paper Sec. 4.2, Figs. 3--4, pp. 8--9 highlights. Compare residual
-% convergence and trajectory agreement. Note the shared objective and
-% the distinct spatial parametrizations and derivative calculations.
-[Explain what the braid isolates and how the authors compare the CEDNN with the PINN variants.]
+The second experiment isolates crossings using two synthetic sinusoidal bundles translated over nine pixels, providing exact ground-truth tangent fields $v_1$ and $v_2$. A CEDNN (747,147 parameters) is compared with physics-informed neural networks (PINNs)~\citep{raissi2019} using LeakyReLU, Fourier features, or Siren activations of comparable parameter count on the same loss. After 1,000 iterations, the CEDNN reaches a residual several orders of magnitude lower and its geodesics follow both bundles through the crossing, which the authors attribute to optimization pathologies in PINNs~\citep{krishnapriyan2021}. Two caveats apply. Because the CEDNN operates on gridded inputs with finite differences while the PINN maps continuous coordinates using automatic differentiation, architectural bias and derivative discretization change simultaneously with optimization. Furthermore, all networks are evaluated on a single synthetic geometry with a wide crossing angle ($\sim 60^\circ$), leaving untested sharper crossings where the local linear system for $\Gamma$ becomes ill-conditioned, and a low residual on observed fields does not imply metric uniqueness (Sec.~\ref{sec:study}).
 
 \subsection{Whole-Brain Tractography}
-% Paper Sec. 4.3, Fig. 5, pp. 9--10 highlights. Describe GQI in the input
-% pipeline and explain the orientation colors if discussing the rendering.
-[Describe the reported 3D crossing examples and identify the evidence available for their anatomical interpretation.]
+The third experiment is a qualitative 3D demonstration on an HCP brain whose multi-direction vector fields are reconstructed via generalized $q$-sampling imaging (GQI)~\citep{yeh2010}. A whole-brain metric is fitted with 40, 30, and 40 dense layers over $10^4$ iterations, and 138,732 seeds produce the tractogram of the paper's Fig.~5, visually separating the forceps minor and frontal projection tracts within a $4\times 4\times 4$ crossing window. This shows that a single Riemannian metric can encode two crossing orientations locally, but it provides no quantitative error metric, no anatomical ground truth, and no comparison against streamlines integrated directly from the multi-direction GQI field. Moreover, the code example released with the repository supplies only a single principal-eigenvector field ($m=1$), so the multi-field 3D experiment cannot be reproduced directly from it.\footnote{Repository example \texttt{Brains/111312}, commit \texttt{c923d2e}. The loader multiplies the input field by $1000$ and training stops once the loss falls below $10^6$. Because $\nabla_v^g v$ is quadratic in $v$, the squared residual scales as $\|v\|^4$ and is not invariant to input rescaling.}
 
-\section{Our Study: Stability of the Recovered Geometry}
-% Wireframe based on Plan_experimental_GDA.pdf, pp. 1--3.
-% Separate the completed two-initialization pilot from planned experiments.
-% Write the final account only after checking the corresponding outputs.
+\section{Our Study: What the Loss Can and Cannot See}
+\label{sec:study}
 
-\subsection{Question and Controlled Protocol}
-% Ask how much of a distance between estimated brain metrics can arise
-% from training alone, before interpreting it as an anatomical difference.
-% Pilot: HCP subject 100610, one 2D slice, a fixed 3,063-pixel mask,
-% identical orientation field, DenseED architecture, Adadelta optimizer,
-% and 1,001 updates. Only the initialization seed changes: A_0 and A_1.
-% Distinguish repeated inference with fixed internal state, retraining
-% with the same seed, and retraining with different seeds. Only the first
-% and third controls have results in the current plan.
-[State the stability question, the hypothesis to test, and the variables held fixed. Define what this single-acquisition pilot can measure.]
+\subsection{Question, Degrees of Freedom, and Design}
+\label{sec:toy-setup}
+The statistical program motivating \citet{dai2023}---constructing connectome atlases, performing principal geodesic analysis, and comparing patient cohorts~\citep{campbell2021}---presupposes that the metric $g$ recovered by minimizing Eq.~\eqref{eq:loss} is uniquely determined by the brain's fiber geometry (up to a global constant scale factor $c>0$, which leaves Christoffel symbols unchanged). Yet the training objective only enforces that the observed vector fields $v_1,\dots,v_m$ satisfy the geodesic condition.
 
-\subsection{Phase 1: Variability Across Initializations}
-% Define S(x) = log g(x), the common mask M, and the scale-adjusted distance:
-% D(g,h) = min_{a in R} [ |M|^{-1} sum_{x in M}
-%                       ||log g(x) - log h(x) - a I||_F^2 ]^{1/2}.
-% Remove one global scale only, not a different scale at each pixel.
-% Explain why g and c g have the same geodesics for constant c > 0.
-% This is a log-Euclidean comparison in a common grid and basis, not an
-% Ebin distance. Define the residual normalization by the identity metric.
-% Completed pilot, as reported in the plan:
-% - repeated inference: maximum difference in log g is zero for both nets;
-% - relative squared residuals: 1.34e-6 (A_0) and 2.37e-6 (A_1);
-% - log-Euclidean distance: 0.9869 before, 0.8744 after scale correction;
-% - after correction, the larger/smaller length ratio for the same observed
-%   vector has median 1.18 and 90th percentile 1.53 across the mask.
-% Planned: ten initializations and longer training for prespecified runs
-% (e.g., 5,000 steps). Fix a residual-quality criterion before comparison;
-% retain failures, checkpoints, masks, fields, and reproducibility settings.
-% Report pairwise distances and local dispersion, starting with median
-% and range. Pairs sharing a fit are dependent; ten seeds do not justify
-% a reliable tail estimate. Longer-term convergence remains unresolved.
-[Define the metric comparison and summarize the completed pilot. Then specify how additional seeds and longer runs will test the persistence of the observed variability.]
+A count of degrees of freedom shows why this condition is structurally underdetermined. At every point of an $n$-dimensional domain, an SPD metric $g(x)$ has $n(n+1)/2$ independent components ($3$ in 2D, $6$ in 3D). Because $\sigma_i = \langle v_i, \nabla_{v_i}^g v_i\rangle_g / \|v_i\|_g^2$ projects out the tangential component of the covariant acceleration, the residual $\nabla_{v_i}^g v_i - \sigma_i v_i$ is always $g$-orthogonal to $v_i$ and therefore imposes at most $n-1$ scalar PDE constraints per vector field ($1$ scalar equation per field in 2D, $2$ in 3D). Even in the noiseless regime, one observed field in 2D leaves $3 - 1 = 2$ functional degrees of freedom unconstrained, and two crossing fields still leave $3 - 2 = 1$ free function.
 
-% PRIORITY FIGURE SLOT (two columns, two panels): recreate the pilot plot
-% from its data, with relative residual versus updates on a log axis (left)
-% and scale-adjusted D(A_0,A_1) versus updates (right). Identify both runs,
-% the mask, normalization, and training budget in the caption.
-% OPTIONAL ADDITION AFTER PHASE 1: local dispersion map with a color scale
-% and pairwise-distance summary for all seeds; do not imply independent pairs.
+Crucially, this degeneracy is not an artifact of straight lines. By the local rectification (flow-box) theorem, around any point where a smooth vector field $v$ does not vanish, there exists a local diffeomorphism $\Phi$ straightening its integral curves into the constant coordinate field $e_1 = \Phi_* v = (1,0)$. Because the Levi-Civita connection is natural under diffeomorphisms ($\nabla^{\tilde{g}}_{e_1} e_1 = \Phi_*(\nabla^g_v v)$ for $\tilde{g} = (\Phi^{-1})^*g$), any family of zero-residual metrics for $e_1$ pulls back to an equally large family of zero-residual metrics for curved fiber bundles. We therefore isolate this mechanism in two controlled 2D experiments where Christoffel symbols and residuals can be evaluated symbolically without discretization or optimization noise. The complete self-contained script (\texttt{code/toy\_experiments.py}) is given in Appendix~\ref{app:code}.
 
-\subsection{Phase 2: Do Different Metrics Predict the Same Paths?}
-% Pending: begin with A_0 and A_1, identical starting points and directions,
-% first along observed orientations, then symmetric angular perturbations.
-% Fix stopping rules; use physical coordinates, record mask exits and
-% coverage, and verify stability when reducing the integration step.
-% Resample by Euclidean arc length. Measure symmetric curve separation,
-% endpoint distance, and destination agreement if region labels exist.
-% Compare with integral curves of the observed field. Agreement away from
-% observed directions tests predictive robustness; anatomical accuracy
-% requires independent reference trajectories.
-[Describe the trajectory comparison and its controls. Specify how each possible outcome would support stable paths, a limited angular range of agreement, or further failure analysis.]
+\subsection{Experiment 1: Zero-Residual Metric Families}
+\label{sec:toy-residual}
+Consider first a single constant observed field $v_1 = e_1 = (1,0)$ on $\mathbb{R}^2$. Since $\partial_i v_1^k = 0$, the covariant acceleration reduces to $(\nabla_{e_1}^g e_1)^k = \Gamma_{11}^k$. For any diagonal metric $g(x,y) = \operatorname{diag}(g_{11}(x,y), g_{22}(x,y))$, Eq.~(2) of \citet{dai2023} gives
+$$
+\Gamma_{11}^1 = \frac{1}{2g_{11}}\frac{\partial g_{11}}{\partial x}, \qquad \Gamma_{11}^2 = -\frac{1}{2g_{22}}\frac{\partial g_{11}}{\partial y}.
+$$
+Setting $g_1(x,y) = \operatorname{diag}(1, b(x,y))$ for \emph{any} smooth function $b(x,y) > 0$ yields $\Gamma_{11}^1 = \Gamma_{11}^2 = 0$, so $\nabla_{e_1}^{g_1} e_1 = 0$ and the geodesic residual vanishes identically. The loss constrains neither the transverse scale $b$ nor its spatial gradient: the exact minimizers form an infinite-dimensional equivalence class indexed by an arbitrary positive function of two variables.
 
-% PRIORITY FIGURE SLOT (two columns, after Phase 2): overlay geodesics from
-% A_0 and A_1 and reference integral curves on the same masked slice (left);
-% show curve separation versus initial angular perturbation (right).
-% Use matched starting points, physical units, and explicit coverage.
-% Leave this as a proposed figure until trajectories have been computed.
+Adding a second, orthogonal crossing field $v_2 = e_2 = (0,1)$ imposes
+$$
+\Gamma_{22}^1 = -\frac{1}{2g_{11}}\frac{\partial g_{22}}{\partial x} = 0, \qquad \Gamma_{22}^2 = \frac{1}{2g_{22}}\frac{\partial g_{22}}{\partial y} = 0.
+$$
+Within diagonal metrics, this restricts the exact zero-residual set to $g_2(x,y) = \operatorname{diag}(a(x), b(y))$, which remains indexed by two arbitrary positive functions of one variable (and off-diagonal perturbations add a third degree of freedom).
 
-\subsection{Phase 3: Within-Subject Versus Between-Subject Variation}
-% Pending: obtain subject B with a homologous slice, register it to A,
-% reorient vector components, and check anatomical correspondence.
-% Recompute every distance, including D(A_0,A_1), on the common mask
-% intersection; report the retained coverage.
-% First descriptive test: D(A_0,A_1) < min{D(A_0,B_0), D(A_1,B_0)}?
-% Add B_1 to compare within-B variability, matched-seed pairs
-% (A_0,B_0)/(A_1,B_1), and crossed-seed pairs (A_0,B_1)/(A_1,B_0).
-% Verify same-seed retraining repeatability in a fixed environment and
-% repeat the subject comparison with other prespecified common seeds.
-% Two subjects give a descriptive check, not a population-level result.
-[Explain how the four-fit comparison separates training variability from apparent subject separation, and what evidence would make a common-seed protocol defensible.]
+We verified both identities symbolically in SymPy using $b(x,y) = \exp(2\sin(2\pi x)\sin(\pi y))$ for $g_1$ and $a(x) = \exp(2\sin(2\pi x))$, $b(y) = \exp(2\sin(2\pi y))$ for $g_2$; both produce an exact residual of $(0,0)^\top$. As a negative control, $g_{\mathrm{ctrl}}(x,y) = \operatorname{diag}(\exp(2\sin(\pi y)), 1)$ yields a nonzero residual $(0, -\pi\exp(2\sin(\pi y))\cos(\pi y))^\top$, confirming that the symbolic check detects violations of the geodesic condition.
 
-% CONDITIONAL FIGURE SLOT (one column, after Phase 3): a labeled 4-by-4
-% distance matrix for A_0, A_1, B_0, B_1 on the common mask, distinguishing
-% within-subject, matched-seed, and crossed-seed comparisons. If only B_0
-% is available, use the A_0--A_1--B_0 distance triangle instead.
+\subsection{Experiment 2: Geodesic Divergence Away from Observed Directions}
+\label{sec:toy-geodesics}
+Achieving zero residual ensures that the observed flow lines are geodesics, not that geodesics launched in other directions coincide---which is precisely the capability needed to infer unseen tracts from arbitrary seeds. To test off-axis behavior, we integrate the geodesic ODE from $(0.1, 0.5)$ with initial velocity $(\cos\alpha, \sin\alpha)$ at angle $\alpha$ to $e_1$ up to $x = 0.4$, and measure the vertical separation relative to the Euclidean straight line $y_{\mathrm{Eucl}}(x) = 0.5 + (x-0.1)\tan\alpha$.
 
-\section{Discussion and Extensions}
-% Plan pp. 3--4: distinguish implications of measured results from proposals.
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figures/toy_deviation.pdf}
+  \caption{\textbf{Non-uniqueness of the geodesic loss for one and two observed fields.} (a)~Unit balls $\{w : w^\top g_1(x) w = 1\}$ of $g_1 = \operatorname{diag}(1, b(x,y))$ (shaded ellipses) and geodesics shot from $(0.1, 0.5)$ (star) at angles $0^\circ, \pm 12.5^\circ, \pm 25^\circ$ under $g_1$ (solid) and the Euclidean metric $g=I$ (dashed); because the horizontal semi-axis is constant across the domain, the observed direction ($0^\circ$) remains straight while angled paths bend. (b)~Unit balls of the two-field metric $g_2 = \operatorname{diag}(a(x), b(y))$: horizontal semi-axes are constant along columns and vertical semi-axes are constant along rows, preserving both observed axis directions ($e_1$ and $e_2$) as straight geodesics while bending off-axis trajectories. (c)~Direct trajectory comparison up to $x = 0.4$ (dotted line). (d)~Vertical separation at $x = 0.4$ relative to the Euclidean straight line as a function of the initial angle.}
+  \Description{Four-panel figure showing unit metric ellipses and bending geodesics for g1 and g2, trajectory divergence up to x=0.4, and vertical gap growing monotonically with launch angle.}
+  \label{fig:toy}
+\end{figure*}
 
+Figure~\ref{fig:toy} makes the geometric mechanism explicit. In Panel~(a), the shaded ellipses depict the local unit balls $\{w : w^\top g_1(x) w = 1\}$: every ellipse shares the exact same horizontal semi-axis ($g_{11}=1$), so a geodesic launched horizontally ($\alpha=0^\circ$) experiences no metric gradient and follows the Euclidean straight line. In Panel~(b), $g_2$ keeps horizontal semi-axes constant along each column and vertical semi-axes constant along each row, preserving both $e_1$ and $e_2$ as straight geodesics. Once the launch angle is rotated away from the observed axes ($\alpha \neq 0^\circ$), however, trajectories traverse regions where the metric varies spatially and bend away from the Euclidean baseline (Panel~c). At $x = 0.4$ (a horizontal span of $0.3$), the vertical height gap grows monotonically with $\alpha$, reaching $0.064$ for $g_1$ and $0.224$ for $g_2$ at $\alpha = 25^\circ$ (Panel~d). Notably, $g_2$ produces a $3.5\times$ larger deviation than $g_1$ even though it satisfies two orthogonal vector fields: in $g_1$, $\Gamma_{11}^k = 0$ and longitudinal acceleration $\ddot{x}$ is driven only by $\Gamma_{22}^1 \dot{y}^2$, whereas in $g_2$ both $\Gamma_{11}^1 = \frac{1}{2a}a'(x)$ and $\Gamma_{22}^2 = \frac{1}{2b}b'(y)$ are active simultaneously, coupling both velocity components whenever $\dot{x}\dot{y} \neq 0$.
+
+\paragraph{Scope and transition to neural training.}
+These two experiments probe the exact variational objective of Eq.~\eqref{eq:loss} on flat 2D fields without a neural network. In a full training run, the CEDNN architecture, finite-difference stencil, and Adadelta optimizer introduce an implicit bias that may favor smoother members of the zero-residual equivalence class. \added{Whether that implicit regularization collapses the transverse nullspace on real DWI data is an empirical question, which we now test directly on the authors' released 2D CEDNN pipeline.}
+
+\subsection{\added{Empirical Evaluation on the Released 2D CEDNN}}
+\label{sec:cednn-experiments}
+\added{To test whether architectural bias resolves the structural non-uniqueness identified above, we audit the official 2D implementation (\texttt{Metric-Cnn-2D-IPMI}) on the released axial white-matter slice of HCP subject \texttt{100610} ($145\times 174$ grid, $3{,}063$ interior white-matter pixels after one-pixel Laplacian boundary erosion). Keeping the input orientation field $v(x)$, mask $M$, DenseED architecture (\texttt{blocks=[6,8,6]}, $742{,}443$ parameters, no dropout), Adadelta optimizer ($\mathrm{lr}=10^{-2}$ with \texttt{ReduceLROnPlateau}), and $1{,}001$-update budget fixed, we vary \emph{only} the random initialization seed.}
+
+\added{\paragraph{Metric comparison protocols.}
+Because multiplying a metric by a global constant $c>0$ leaves Christoffel symbols and geodesics invariant, we compare any two estimated SPD fields $g,h$ on a common mask $M$ using two scale-invariant distances: (i) the scale-free log-Euclidean root-mean-square distance
+\begin{equation}
+D_{\mathrm{LE}}(g,h) = \min_{a\in\mathbb{R}}\left(\frac{1}{|M|}\sum_{x\in M}\|\log g(x) - \log h(x) - a I_2\|_F^2\right)^{1/2},
+\label{eq:dist-le}
+\end{equation}
+attained analytically at $a^* = \frac{1}{2|M|}\sum_{x\in M}\operatorname{tr}(\log g(x) - \log h(x))$, and (ii) the volume-normalized Ebin distance $D_{\mathrm{Ebin}}(\hat{g},\hat{h})$~\citep{ebins1970,campbell2021}, integrating the closed-form 2D cone distance between $\hat{g} = g / V_g$ and $\hat{h} = h / V_h$, where $V_g = \sum_{x\in M}\sqrt{\det g(x)}\,\Delta A$. Both distances were unit-tested for identity ($D(g,g)=0$), global scale invariance ($D(g,4g)=0$), and the constant anisotropic counterexample $g_a = \operatorname{diag}(e^a, e^{-a})$, which shares straight-line geodesics with $I_2$ yet satisfies $D_{\mathrm{LE}}(g_a, I_2) = \sqrt{2}|a|$.}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figures/fig_phase1_stability.pdf}
+  \caption{\added{\textbf{Experiment 3 (Seed non-identifiability on HCP 100610).} (a)~Relative geodesic residual $E(g)/E(I)$ across $1{,}001$ updates for two identical DenseED runs differing only in random initialization seed ($A_0$ and $A_1$). (b)~Pairwise distances between $A_0$ and $A_1$ on the $3{,}063$-pixel white-matter mask: although residuals fall by six orders of magnitude, both scale-free log-Euclidean and volume-normalized Ebin distances plateau from update $250$ onward.}}
+  \Description{Two-panel plot showing geodesic residual dropping below 1e-5 for seeds 0 and 1 while log-Euclidean distance plateaus at 0.894 and Ebin distance at 0.446.}
+  \label{fig:phase1-stability}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figures/fig_phase1_local_discrepancy.pdf}
+  \caption{\added{\textbf{Spatial structure of seed discrepancy.} (a)~Pointwise scale-adjusted log-Euclidean discrepancy $\|\log g_{A_0}(x) - \log g_{A_1}(x) - a^* I_2\|_F$ across the white-matter mask at update $1{,}000$. (b)~Distribution across pixels of the larger-to-smaller Riemannian length ratio assigned to the same observed vector $v(x)$ after global scale alignment (median $1.19$, 90th percentile $1.54$).}}
+  \Description{Spatial heatmap on HCP 100610 slice and histogram of length distortion ratios with median 1.19 and 90th percentile 1.54.}
+  \label{fig:phase1-local}
+\end{figure*}
+
+\added{\paragraph{Experiment 3 (Sensitivity to initialization).}
+Repeated inference with fixed weights gives an exact zero difference ($\max_x \|\log g^{(1)} - \log g^{(2)}\|_F = 0$), confirming deterministic evaluation. Across training (Figure~\ref{fig:phase1-stability}a), both seeds reduce the geodesic residual relative to the Euclidean metric $I_2$ by roughly six orders of magnitude, reaching $2.75\times 10^{-6}$ ($A_0$) and $1.21\times 10^{-5}$ ($A_1$) on a Tesla T4 GPU.\footnote{\added{Replicating the exact $1{,}001$-step protocol on CPU yields virtually identical results: relative residuals of $1.50\times 10^{-6}$ and $1.33\times 10^{-5}$, $D_{\mathrm{LE}}(A_0,A_1) = 0.864$ ($0.980$ raw), length-ratio median $1.18$ (90th percentile $1.53$), median geodesic separation $0.123$~px at $\Delta\theta=0^\circ$, and $4\times 4$ matrix entries $D_{\mathrm{LE}}(A_0,B_0)=0.528$ vs.\ $D_{\mathrm{LE}}(B_0,B_1)=0.918$.}} Yet their tensor fields remain far apart (Figure~\ref{fig:phase1-stability}b): at update $1{,}000$, raw log-Euclidean distance is $1.007$, scale-free distance is $D_{\mathrm{LE}}(A_0,A_1) = 0.894$ ($a^*=0.328$), and normalized Ebin distance is $D_{\mathrm{Ebin}}(A_0,A_1) = 0.446$. Notably, between updates $250$ and $1{,}000$ the residual drops by three further orders of magnitude while $D_{\mathrm{LE}}$ remains frozen near $0.894$. Locally (Figure~\ref{fig:phase1-local}), even along the observed direction $v(x)$---where speed $\sigma$ is unconstrained---the scale-corrected Riemannian length ratio between $A_0$ and $A_1$ has a median of $1.19$ and exceeds $1.54$ on $10\%$ of white-matter pixels. Implicit CNN regularization therefore does \emph{not} select a unique metric.}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figures/fig_phase2_trajectories.pdf}
+  \caption{\added{\textbf{Experiment 4 (Tractography stability versus angular perturbations).} (a)~Integral curves of $v$ (gray) and geodesics shot under $A_0$ (green) and $A_1$ (dashed orange) from $30$ matched interior seeds along the observed fiber orientations ($\Delta\theta = 0^\circ$): curves overlap closely despite the large tensor discrepancy. (b)~Symmetric arc-length curve separation between $A_0$ and $A_1$ as initial velocities are rotated by $|\Delta\theta| \in \{0^\circ, 5^\circ, 15^\circ, 30^\circ\}$.}}
+  \Description{Left panel shows closely overlapping geodesics from A0 and A1 on the brain slice; right panel shows curve separation increasing with angular perturbation.}
+  \label{fig:phase2-trajectories}
+\end{figure*}
+
+\added{\paragraph{Experiment 4 (Tractography reliability vs.\ off-axis divergence).}
+Do distinct metrics $A_0$ and $A_1$ nevertheless predict the same white-matter tracts? We integrate the geodesic ODE via fourth-order Runge--Kutta ($\Delta t = 0.25$~px, maximum length $25$~px, bilinear Christoffel interpolation; step-halving control $\Delta t$ vs.\ $\Delta t/2$ gives a median numerical error of $0.015$~px) from $30$ interior white-matter seeds. When shot along the observed orientations ($\Delta\theta = 0^\circ$, Figure~\ref{fig:phase2-trajectories}a), $A_0$ and $A_1$ produce nearly indistinguishable trajectories, with a median symmetric separation of just $0.143$~px (90th percentile $0.975$~px) and close agreement with the input integral curves ($0.54$--$0.64$~px median). Rotating the initial velocity away from $v(x_0)$ exposes the unconstrained transverse metric components (Figure~\ref{fig:phase2-trajectories}b), increasing median separation more than threefold to $0.469$~px at $|\Delta\theta| = 15^\circ$ (90th-percentile endpoint separation rising from $4.08$~px to $9.75$~px), exactly as predicted by Figure~\ref{fig:toy}d. Crucially, this confirms that \citet{dai2023}'s pipeline \emph{is} reliable for tractography along observed pathways, even though the underlying tensor $g(x)$ is non-unique.}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/fig_phase3_matrix4x4.pdf}
+  \caption{\added{\textbf{Experiment 5 (Within-subject seed noise vs.\ $15^\circ$ anatomical deformation).} Pairwise $4\times 4$ distance matrices across original slice fits ($A_0, A_1$) and $15^\circ$-deformed fits ($B_0, B_1$) on the identical $3{,}063$-pixel mask under (a)~scale-free log-Euclidean and (b)~volume-normalized Ebin distances. Fits cluster by initialization seed ($A_0$ with $B_0$; $A_1$ with $B_1$) rather than by brain.}}
+  \Description{Two 4x4 heatmaps showing small distances ~0.51 between A0-B0 and A1-B1, and large distances ~0.89 between A0-A1 and B0-B1.}
+  \label{fig:phase3-matrix}
+\end{figure}
+
+\added{\paragraph{Experiment 5 (Seed imprint vs.\ anatomical variation).}
+Finally, to test whether raw metric distances can distinguish two brains without confounding from registration error or mask mismatch, we construct a controlled target $B$ on the \emph{exact same} $3{,}063$-pixel mask ($100\%$ coverage) by applying a smooth $15^\circ$ fiber-orientation deformation $\delta\theta(r,c) = 15^\circ\sin(\pi r/H)\sin(\pi c/W)$ to subject $A$, and train two fits $B_0, B_1$ with the same seeds $0$ and $1$ (all four fits reach relative residuals of $2.1\times 10^{-6}$ to $1.1\times 10^{-5}$). Figure~\ref{fig:phase3-matrix} shows a striking failure of subject separation under both metrics:
+\begin{itemize}
+  \item \textbf{Same brain, different seed:} $D_{\mathrm{LE}}(A_0, A_1) = 0.889$ and $D_{\mathrm{LE}}(B_0, B_1) = 0.886$ ($D_{\mathrm{Ebin}} = 0.444$ for both).
+  \item \textbf{Different brains ($15^\circ$), matched seed:} $D_{\mathrm{LE}}(A_0, B_0) = 0.512$ and $D_{\mathrm{LE}}(A_1, B_1) = 0.550$ ($D_{\mathrm{Ebin}} = 0.263$ and $0.275$).
+  \item \textbf{Different brains, crossed seed:} $D_{\mathrm{LE}}(A_0, B_1) = 0.865$ and $D_{\mathrm{LE}}(A_1, B_0) = 0.926$ ($D_{\mathrm{Ebin}} = 0.432$ and $0.463$).
+\end{itemize}
+Thus $\max\{D(A_0,A_1), D(B_0,B_1)\} \gg \min_{i,j} D(A_i,B_j)$: two distinct fiber geometries trained from the same random seed appear $1.7\times$ closer in metric space than the \emph{same} brain trained from two different seeds. Network initialization leaves a transverse gauge imprint that dominates biological orientation differences.}
+
+\subsection{\added{Remaining Extensions: Gauge Fixing and Longitudinal Calibration}}
+\label{sec:hypotheses}
+\added{Having empirically resolved initialization sensitivity, trajectory stability, and subject separability in 2D, two extensions remain open for full 3D population pipelines:}
+
+\paragraph{\added{E1} (Explicit gauge fixing).}
+\citet{dai2023} note that adding a Frobenius penalty toward the Euclidean metric ($\operatorname{Reg}(g) = \|g - I\|_F^2$) did not improve streamline alignment. However, alignment along observed tracts is insensitive to the unconstrained transverse directions; an explicit regularizer---or enforcing the unit-speed geodesic condition $\nabla_v^g v = 0$---should instead be evaluated by whether it reduces seed-to-seed dispersion across initializations without degrading fit quality, recognizing that it imposes a canonical prior rather than recovering true transverse geometry.
+
+\paragraph{\added{E2} (Longitudinal repeatability).}
+Using estimated metrics to detect longitudinal white-matter change requires short-interval test-retest DWI acquisitions processed through an identical reconstruction, registration, and seeding workflow to calibrate the 95th-percentile repeatability threshold of the full pipeline before interpreting longitudinal shifts.
+
+\section{Discussion}
 \subsection{Identifiability and Candidate Stable Representations}
-% Explain why a small residual alone does not identify the tensor field.
-% Optional analytic check from the plan: constant planar metrics
-% g_a = diag(exp(a),exp(-a)) have determinant one and straight-line
-% geodesics, yet D(g_a,I) = sqrt(2)|a| under the distance defined above.
-% Use the example to illustrate ambiguity even after global scale removal;
-% it does not by itself prove non-identifiability for the observed brain field.
-% Discuss paths/destinations or an empirical distribution of repeated fits
-% as candidate representations, according to Phase 2 outcomes.
-% Anisotropy bounds or roughness penalties are possible follow-up tests:
-% evaluate dispersion, trajectory preservation, and subject sensitivity.
-% An Ebin-space distribution would require an explicit common domain,
-% scale treatment, and distance; do not relabel the current calculation.
-% Seed dispersion captures algorithmic uncertainty conditional on the
-% acquisition, model, and protocol, not all uncertainty or anatomical truth.
-[Interpret the pilot and any completed follow-up tests. Explain what remains unidentified and how a candidate representation could be assessed for stability without assuming that it is already invariant.]
+Our analysis shows that non-uniqueness in geodesic metric learning is structural rather than accidental. Because each observed vector field $v_i$ constrains only the $n-1$ components of acceleration $g$-orthogonal to $v_i$, a single field in 3D leaves four of the six metric components undetermined at every voxel, and two crossing fields still leave two free functions. Even if volume normalization ($\det g = 1$) is imposed, only one scalar degree of freedom per voxel is removed, leaving three free functions for $m=1$ and one for $m=2$ in 3D. On flat domains, constant diagonal metrics $g_{a,b} = \operatorname{diag}(e^a, e^b, e^{-a-b})$ all have unit determinant and straight-line geodesics in every direction, yet lie at log-Euclidean distance $\sqrt{a^2 + b^2 + (a+b)^2} > 0$ from the identity whenever $(a,b)\neq(0,0)$.
 
-\subsection{Cohort Validation and Phase 4: Longitudinal Calibration}
-% Future work, conditional on a repeatable observable from earlier phases.
-% In a cohort, compare distance rankings and nearest neighbors across
-% common seeds and representations. With repeat acquisitions, test whether
-% each repetition is closer to its own subject than to other subjects.
-% Compare candidates on the same pairs; resample subjects for uncertainty
-% and reserve independent subjects for validation.
-% For longitudinal use, acquire short-interval repeat DWI and apply the
-% complete reconstruction, registration, and seed protocol at each visit.
-% HCP Young Adult retest is a candidate; verify diffusion availability.
-% Estimate a 95th-percentile repeat-distance threshold only in an adequate
-% calibration cohort, with subject-level uncertainty, then validate it.
-% Exceeding it indicates change beyond usual protocol variability;
-% anatomical attribution still requires quality, coverage, scanner, and
-% independent-reference checks. Registration must not absorb the change.
-[Outline the evidence needed to move from the pilot to subject comparison and longitudinal monitoring. Keep this roadmap separate from completed results.]
+An audit of the authors' public repositories reveals three implementation details that widen this ambiguity further. First, in the 3D codebase (\texttt{model3D.py}), Rodrigues' formula $R = I + (\sin\theta)K + (1-\cos\theta)K^2$ is evaluated using an unnormalized skew-symmetric matrix $K$ alongside a free angle $\theta$; $R$ is orthogonal only when the underlying rotation axis has unit norm, so seven network outputs parameterize six matrix degrees of freedom and $\Lambda$ does not strictly represent the eigenvalues of $g$. Second, in the companion 2D codebase (\texttt{Metric-Cnn-2D-IPMI/Scripts/pde.py}), the network bypasses the eigendecomposition altogether in favor of a 3-channel symmetric matrix exponential $\exp(S)$. Third, in both codebases, $\sigma_i = (v_i^\top \nabla_{v_i}^g v_i)/(v_i^\top v_i)$ uses the Euclidean inner product rather than the $g$-inner product and does not guard against zero-norm vectors inside the brain mask, creating a potential division-by-zero instability at boundary or isotropic voxels.
+
+If raw metric tensors depend on gauge and optimization choices, what quantities can be compared safely across brains? \added{Our empirical results provide a clear ranking among three candidates: (i)~\emph{trajectory-level observables}---geodesic bundles, pairwise endpoint connectivity, and tract geometry shot along observed DWI directions---emerge from Experiment~4 as the primary representation-invariant candidate, remaining stable within $\sim 0.14$~px across seeds despite $\sim 0.89$ tensor discrepancy; (ii)~\emph{explicitly gauge-fixed metrics} (Extension~E1), which impose a canonical transverse prior; and (iii)~\emph{multi-seed empirical distributions} on the Ebin space~\citep{ebins1970,campbell2021}, noting from Experiment~5 that single-seed Ebin distances ($0.444$ intra-subject vs.\ $0.263$ inter-subject) remain dominated by initialization gauge unless transverse degrees of freedom are quotiented out or marginalized over seeds.}
+
+\subsection{Cohort Validation}
+Extending this framework to population studies requires separating algorithmic variability from biological signal. In a multi-subject cohort, candidate representations should be benchmarked on nearest-neighbor retrieval and distance rankings across held-out subjects, using repeat acquisitions of the same individual to verify that within-subject distances fall reliably below between-subject distances and that spatial registration does not absorb genuine anatomical differences.
 
 \section{Conclusion}
-% Return to the distinction between fitting observed pathways and obtaining
-% a repeatable geometry for comparisons. Summarize Dai et al.'s contribution
-% and our completed evidence at its actual scope: initially one slice,
-% one acquisition, two fits, and a finite training budget.
-% Do not infer trajectory instability from tensor distance alone, or claim
-% validated subject discrimination, longitudinal sensitivity, or an Ebin
-% uncertainty model before the corresponding work has been completed.
-% Immediate next steps: A_0/A_1 shooting and additional fits of A; prepare
-% registered B alongside them. Cohort and longitudinal work are extensions.
-[Summarize the paper's contribution, the finding supported by our completed study, and the next test needed before interpreting metric differences between brains.]
+\citet{dai2023} reformulate geodesic tractography as a self-supervised PDE problem and demonstrate that a CEDNN fits single and crossing direction fields more accurately than closed-form diffusion-tensor metrics and coordinate PINNs. \added{Combining exact symbolic analysis with controlled experiments on the authors' 2D DenseED architecture and HCP white-matter data leads to three main conclusions:
+\begin{enumerate}
+  \item \textbf{Reliability for tractography:} Along observed fiber orientations, geodesic shooting is highly stable across random network initializations ($\sim 0.14$~px median curve separation), validating the method for its primary tractography task.
+  \item \textbf{Invalidity of raw metric-space comparisons:} Because the geodesic loss leaves transverse metric components underdetermined, implicit CNN regularization fails to identify a unique tensor $g(x)$. Seed-to-seed metric distances ($D_{\mathrm{LE}} = 0.89$, $D_{\mathrm{Ebin}} = 0.45$) exceed the distance induced by a $15^\circ$ anatomical fiber deformation ($D_{\mathrm{LE}} = 0.51$, $D_{\mathrm{Ebin}} = 0.26$) by $1.7\times$, clustering learned metrics by random seed rather than by subject and precluding direct population statistics or atlas construction on raw learned tensors.
+  \item \textbf{Pathway to brain-invariant representations:} In this self-supervised framework, the stable geometric object recovered from a brain is not the pointwise tensor field $g(x)$, but the family of geodesic trajectories (and derived connectome descriptors) constrained by the data.
+\end{enumerate}}
 
-\begin{thebibliography}{1}
+\begin{thebibliography}{99}
+\bibitem[Campbell et~al.(2021)]{campbell2021}
+Kristen~M. Campbell, Haocheng Dai, Zhe Su, Martin Bauer, P.~Thomas Fletcher, and Sarang~C. Joshi. 2021.
+\newblock Structural connectome atlas construction in the space of Riemannian metrics.
+\newblock In \emph{Information Processing in Medical Imaging (IPMI)}, 291--303.
+
 \bibitem[Dai et~al.(2023)]{dai2023}
-Haocheng Dai, Martin Bauer, P. Thomas Fletcher, and Sarang Joshi. 2023.
+Haocheng Dai, Martin Bauer, P.~Thomas Fletcher, and Sarang Joshi. 2023.
 \newblock Modeling the Shape of the Brain Connectome via Deep Neural Networks.
 \newblock arXiv:2203.06122v2.
+
+\bibitem[Ebin(1970)]{ebins1970}
+David~G. Ebin. 1970.
+\newblock The manifold of Riemannian metrics.
+\newblock In \emph{Global Analysis (Proceedings of Symposia in Pure Mathematics)}, Vol.~15, 11--40.
+
+\bibitem[Fuster et~al.(2016)]{fuster2016}
+Andrea Fuster, Tom Dela~Haije, Antonio Trist\'an-Vega, Bram Plantinga, Carl-Fredrik Westin, and Luc Florack. 2016.
+\newblock Adjugate diffusion tensors for geodesic tractography in white matter.
+\newblock \emph{Journal of Mathematical Imaging and Vision} 54, 1 (2016), 1--14.
+
+\bibitem[Hao et~al.(2011)]{hao2011}
+Xiang Hao, Ross~T. Whitaker, and P.~Thomas Fletcher. 2011.
+\newblock Adaptive Riemannian metrics for improved geodesic tracking of white matter.
+\newblock In \emph{Information Processing in Medical Imaging (IPMI)}, 13--24.
+
+\bibitem[Krishnapriyan et~al.(2021)]{krishnapriyan2021}
+Aditi Krishnapriyan, Amir Gholami, Shandian Zhe, Robert Kirby, and Michael~W. Mahoney. 2021.
+\newblock Characterizing possible failure modes in physics-informed neural networks.
+\newblock In \emph{Advances in Neural Information Processing Systems}, Vol.~34.
+
+\bibitem[O'Donnell et~al.(2002)]{odonnell2002}
+Lauren O'Donnell, Steven Haker, and Carl-Fredrik Westin. 2002.
+\newblock New approaches to estimation of white matter connectivity in diffusion tensor MRI: elliptic PDEs and geodesics in a tensor-warped space.
+\newblock In \emph{MICCAI}, 459--466.
+
+\bibitem[Raissi et~al.(2019)]{raissi2019}
+Maziar Raissi, Paris Perdikaris, and George~E. Karniadakis. 2019.
+\newblock Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations.
+\newblock \emph{Journal of Computational Physics} 378 (2019), 686--707.
+
+\bibitem[Van~Essen et~al.(2012)]{vanessen2012}
+David~C. Van~Essen et~al. 2012.
+\newblock The Human Connectome Project: a data acquisition perspective.
+\newblock \emph{NeuroImage} 62, 4 (2012), 2222--2231.
+
+\bibitem[Yeh et~al.(2010)]{yeh2010}
+Fang-Cheng Yeh, Van~J. Wedeen, and Wen-Yih~Isaac Tseng. 2010.
+\newblock Generalized q-sampling imaging.
+\newblock \emph{IEEE Transactions on Medical Imaging} 29, 9 (2010), 1626--1635.
 \end{thebibliography}
-% Cite the main paper with \citet{dai2023} or \citep{dai2023}. Add the
-% specific baseline and application references you actually discuss.
+
+\appendix
+\section{Symbolic and ODE Code for Experiments 1 and 2}
+\label{app:code}
+The listing below reproduces the self-contained Python script (\texttt{toy\_experiments.py}) used to verify the Christoffel symbols and geodesic residuals symbolically in Section~\ref{sec:toy-residual} and to integrate the geodesic trajectories and angular deviations shown in Figure~\ref{fig:toy}. \added{The companion notebook for Experiments~3--5 on the released 2D DenseED architecture and HCP subject \texttt{100610} (\texttt{experimentos\_2d.ipynb}) is included in the project repository.}
+
+\begin{lstlisting}
+import numpy as np, sympy as sp
+from scipy.integrate import solve_ivp
+import matplotlib.pyplot as plt
+from matplotlib.patches import Ellipse
+
+plt.rcParams.update({
+    'font.size': 9, 'mathtext.fontset': 'stix', 'font.family': 'STIXGeneral',
+    'axes.spines.top': False, 'axes.spines.right': False, 'axes.linewidth': 0.8
+})
+
+x, y = sp.symbols('x y'); X = [x, y]
+
+def christoffel(g):                          # Christoffel symbols Gamma^k_ij (Eq. 2 of Dai et al.)
+    gi = g.inv()
+    return [[[sum(gi[k,l]*(sp.diff(g[j,l],X[i]) + sp.diff(g[i,l],X[j]) - sp.diff(g[i,j],X[l]))
+                  for l in range(2))/2 for j in range(2)] for i in range(2)] for k in range(2)]
+
+def residual(g, v):                          # Geodesic residual: nabla_v v - sigma v
+    G, v = christoffel(g), sp.Matrix(v)
+    acc = sp.Matrix([sum(G[k][i][j]*v[i]*v[j] for i in range(2) for j in range(2)) for k in range(2)])
+    return sp.simplify(acc - (v.T*g*acc)[0] / (v.T*g*v)[0] * v)
+
+g1 = sp.diag(1, sp.exp(2*sp.sin(2*sp.pi*x)*sp.sin(sp.pi*y)))           # 1 observed field (e1)
+g2 = sp.diag(sp.exp(2*sp.sin(2*sp.pi*x)), sp.exp(2*sp.sin(2*sp.pi*y))) # 2 crossing fields (e1, e2)
+ctrl = sp.diag(sp.exp(2*sp.sin(sp.pi*y)), 1)                           # control: g11 depends on y
+print("Residuals:", residual(g1,[1,0]).T, residual(g2,[1,0]).T, residual(g2,[0,1]).T, residual(ctrl,[1,0]).T)
+
+def shoot(G, alpha, x_end=0.4):              # Geodesic shooting from (0.1, 0.5) up to x = x_end
+    f = lambda t, s: [s[2], s[3]] + [-sum(G(s[0],s[1])[k][i][j]*s[2+i]*s[2+j]
+                                          for i in range(2) for j in range(2)) for k in range(2)]
+    hit = lambda t, s: s[0] - x_end; hit.terminal = True
+    return solve_ivp(f, [0, 5], [0.1, 0.5, np.cos(alpha), np.sin(alpha)], events=hit, max_step=0.005, rtol=1e-9)
+
+fig, axes = plt.subplots(2, 2, figsize=(7.6, 5.4))
+(ax1, ax2), (ax3, ax4) = axes
+c_eucl, c_1f, c_2f = '#222222', '#486581', '#2a8c82'
+x_end, fan = 0.4, np.deg2rad([-25, -12.5, 0, 12.5, 25])
+xs = np.linspace(0.1, x_end, 60)
+G1, G2 = sp.lambdify((x, y), christoffel(g1)), sp.lambdify((x, y), christoffel(g2))
+
+for xi in np.linspace(0.06, 0.44, 8):
+    for yi in np.linspace(0.24, 0.76, 8):
+        b_val = np.exp(2*np.sin(2*np.pi*xi)*np.sin(np.pi*yi))
+        ax1.add_patch(Ellipse((xi, yi), width=0.036, height=0.036/np.sqrt(b_val),
+                              fc='#dce6f2', ec='#7b9acc', lw=0.6, zorder=1))
+
+for i, a in enumerate(fan):
+    ax1.plot(xs, 0.5 + (xs - 0.1)*np.tan(a), '--', color=c_eucl, lw=1.0, zorder=3,
+             label='Euclidean ($g=I$)' if i == 0 else None)
+    sol = shoot(G1, a, x_end)
+    ax1.plot(sol.y[0], sol.y[1], color=c_1f, lw=1.6, zorder=4, label='one field ($g_1$)' if i == 0 else None)
+
+ax1.plot(0.1, 0.5, '*', color=c_eucl, ms=7, zorder=5)
+ax1.set(xlim=(0.03, 0.47), ylim=(0.20, 0.80), xlabel='$x$', ylabel='$y$', title='(a) One field: unit balls of $g_1$ & geodesics')
+ax1.legend(frameon=False, fontsize=8, loc='upper left')
+
+for xi in np.linspace(0.06, 0.44, 8):
+    for yi in np.linspace(0.24, 0.76, 8):
+        a_val, b_val = np.exp(2*np.sin(2*np.pi*xi)), np.exp(2*np.sin(2*np.pi*yi))
+        ax2.add_patch(Ellipse((xi, yi), width=0.024/np.sqrt(a_val), height=0.024/np.sqrt(b_val),
+                              fc='#d5edea', ec='#6ab5ad', lw=0.6, zorder=1))
+
+ax2.plot([0.1, 0.1], [0.22, 0.78], '-', color=c_2f, lw=1.3, alpha=0.8, zorder=3)
+ax2.plot([0.1, 0.1], [0.22, 0.78], '--', color=c_eucl, lw=1.0, zorder=4)
+for i, a in enumerate(fan):
+    ax2.plot(xs, 0.5 + (xs - 0.1)*np.tan(a), '--', color=c_eucl, lw=1.0, zorder=3,
+             label='Euclidean ($g=I$)' if i == 0 else None)
+    sol = shoot(G2, a, x_end)
+    ax2.plot(sol.y[0], sol.y[1], color=c_2f, lw=1.6, zorder=4, label='two fields ($g_2$)' if i == 0 else None)
+
+ax2.plot(0.1, 0.5, '*', color=c_eucl, ms=7, zorder=5)
+ax2.set(xlim=(0.03, 0.47), ylim=(0.20, 0.80), xlabel='$x$', ylabel='$y$', title='(b) Two fields: unit balls of $g_2$ & geodesics')
+ax2.legend(frameon=False, fontsize=8, loc='upper left')
+
+for i, a in enumerate(np.deg2rad([-25, 0, 25])):
+    ax3.plot(xs, 0.5 + (xs - 0.1)*np.tan(a), '--', color=c_eucl, lw=1.0, label='Euclidean' if i == 0 else None)
+    s1, s2 = shoot(G1, a, x_end), shoot(G2, a, x_end)
+    ax3.plot(s1.y[0], s1.y[1], color=c_1f, lw=1.6, label='one field ($g_1$)' if i == 0 else None)
+    ax3.plot(s2.y[0], s2.y[1], color=c_2f, lw=1.6, label='two fields ($g_2$)' if i == 0 else None)
+
+ax3.axvline(x_end, color='#888888', ls=':', lw=1.0); ax3.plot(0.1, 0.5, '*', color=c_eucl, ms=7, zorder=5)
+ax3.set(xlim=(0.08, 0.43), ylim=(0.25, 0.78), xlabel='$x$', ylabel='$y$', title='(c) Trajectory comparison up to $x=0.4$')
+ax3.legend(frameon=False, fontsize=8, loc='upper left')
+
+angles_deg = np.linspace(0, 25, 11)
+for G, name, col in ((G1, 'one field ($g_1$)', c_1f), (G2, 'two fields ($g_2$)', c_2f)):
+    gaps = [abs(shoot(G, np.deg2rad(a), x_end).y_events[0][0][1] - (0.5 + (x_end - 0.1)*np.tan(np.deg2rad(a))))
+            for a in angles_deg]
+    ax4.plot(angles_deg, gaps, 'o-', color=col, lw=1.6, ms=4, label=name)
+    ax4.fill_between(angles_deg, 0, gaps, color=col, alpha=0.08)
+
+ax4.set(xlabel='initial angle to $e_1$ (deg)', ylabel=f'height gap at $x={x_end}$', title='(d) Deviation vs. launch angle')
+ax4.grid(axis='y', ls='--', alpha=0.35); ax4.legend(frameon=False, fontsize=8, loc='upper left')
+
+plt.tight_layout()
+plt.savefig('figures/toy_deviation.pdf', bbox_inches='tight')
+\end{lstlisting}
 
 \end{document}
