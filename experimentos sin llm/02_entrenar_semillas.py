@@ -52,6 +52,32 @@ def fijar_semilla(seed: int) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 1b. Carga de muestra 2D idéntica a dataset.py de Dai (compatible con skimage moderno)
+# ---------------------------------------------------------------------------
+def cargar_muestra_dai(dai_repo: Path, sample_name: str, device: torch.device):
+    """
+    Replica exactamente dai_repo_2d/Scripts/dataset.py (SimpleITK + erosión de
+    borde con filters.laplace), pasando un array de NumPy a skimage.filters.laplace
+    para evitar el AttributeError ('torch.dtype' has no attribute 'kind') en
+    versiones modernas de scikit-image.
+    """
+    import SimpleITK as sitk
+    from skimage import filters
+
+    vf_path = dai_repo / "Brains" / str(sample_name) / f"{sample_name}_vector_field.nhdr"
+    mk_path = dai_repo / "Brains" / str(sample_name) / f"{sample_name}_filt_mask.nhdr"
+
+    vf_np = sitk.GetArrayFromImage(sitk.ReadImage(str(vf_path)))  # (H, W, 2)
+    vector_field = torch.from_numpy(vf_np).permute(2, 0, 1).to(device).float() * 1000.0
+
+    mask_np = sitk.GetArrayFromImage(sitk.ReadImage(str(mk_path))).T.astype(np.float32)  # (H, W)
+    boundary = (filters.laplace(mask_np) > 0).astype(np.float32)
+    mask_clean = np.clip(mask_np - boundary, 0.0, 1.0)
+    mask_t = torch.from_numpy(mask_clean).to(device).float()
+    return vector_field, mask_t
+
+
+# ---------------------------------------------------------------------------
 # 2. Exponencial matricial 2D segura (CPU y GPU, sin NaN cuando q -> 0)
 # ---------------------------------------------------------------------------
 def matrix_exp_2d_safe(A: torch.Tensor) -> torch.Tensor:
@@ -368,8 +394,7 @@ def main():
     from importlib import import_module
     dist_mod = import_module("01_distancias")
 
-    # Importamos el modelo, el dataset y los operadores riemannianos de Dai et al.
-    from dataset import ImageDataset
+    # Importamos el modelo y los operadores riemannianos de Dai et al.
     from model import DenseED
     from util import riemann, tensors
 
@@ -386,10 +411,7 @@ def main():
             torch.set_default_tensor_type("torch.cuda.FloatTensor")
 
     # Cargamos el corte 2D exactamente como en el notebook oficial de Dai
-    dataset = ImageDataset(str(dai_repo / "Brains"), sample_name_list=[args.brain_id])
-    sample = dataset[0]
-    vector_lin = sample["vector_field"].to(device).float()  # (2, 145, 174)
-    mask = sample["mask"].squeeze(0).to(device).float()     # (145, 174)
+    vector_lin, mask = cargar_muestra_dai(dai_repo, args.brain_id, device)
 
     mask_np = mask.detach().cpu().numpy().astype(bool)
     # Campo vectorial en forma (H, W, 2) para cociente_longitudes

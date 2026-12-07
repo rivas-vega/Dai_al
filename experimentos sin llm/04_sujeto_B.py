@@ -71,17 +71,12 @@ def cargar_desde_npz(path: Path, device: torch.device):
     return v_t, m_t, mask
 
 
-def cargar_desde_dai(dai_repo: Path, sample_name: str, device: torch.device):
+def cargar_desde_dai(dai_repo: Path, sample_name: str, device: torch.device, mod02):
     """
     Carga una muestra directamente desde `dai_repo_2d/Brains/<sample_name>`
-    usando el ImageDataset oficial de Dai et al.
+    usando el cargador compatible con scikit-image moderno de 02_entrenar_semillas.py.
     """
-    from dataset import ImageDataset
-
-    ds = ImageDataset(str(dai_repo / "Brains"), sample_name_list=[sample_name])
-    sample = ds[0]
-    v_t = sample["vector_field"].to(device).float()       # (2, H, W)
-    m_t = sample["mask"].squeeze(0).to(device).float()    # (H, W)
+    v_t, m_t = mod02.cargar_muestra_dai(dai_repo, sample_name, device)
     mask_np = m_t.detach().cpu().numpy().astype(bool)
     return v_t, m_t, mask_np
 
@@ -270,8 +265,8 @@ def main():
     # 1. Cargamos A y B con la misma función
     if args.dai_pair:
         nombre_a, nombre_b = args.dai_pair
-        vA, mA_t, mA = cargar_desde_dai(dai_repo, nombre_a, device)
-        vB, mB_t, mB = cargar_desde_dai(dai_repo, nombre_b, device)
+        vA, mA_t, mA = cargar_desde_dai(dai_repo, nombre_a, device, mod02)
+        vB, mB_t, mB = cargar_desde_dai(dai_repo, nombre_b, device, mod02)
     else:
         nombre_a, nombre_b = Path(args.input_a).stem, Path(args.input_b).stem
         vA, mA_t, mA = cargar_desde_npz(Path(args.input_a), device)
