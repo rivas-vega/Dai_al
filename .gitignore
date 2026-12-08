@@ -5,7 +5,6 @@
 *.log
 *.out
 *.synctex.gz
-/report.pdf
 
 # Local BetaXiv Python environment
 /.venv-betaxiv/
